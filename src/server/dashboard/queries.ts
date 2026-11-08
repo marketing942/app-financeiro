@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { getNetWorth } from "@/server/assets/queries";
 import type { ChartPayload } from "@/lib/ai/schemas";
 
 export type DashboardSummary = {
@@ -188,14 +189,16 @@ export async function getWealthEvolutionChart(
   workspaceId: string
 ): Promise<ChartPayload | null> {
   const supabase = await createClient();
-  const [{ data: snapshots }, { data: currentRows }] = await Promise.all([
+  // getNetWorth é memorizado por requisição: o card do dashboard e este
+  // gráfico compartilham uma única chamada a net_worth_current.
+  const [{ data: snapshots }, current] = await Promise.all([
     supabase
       .from("net_worth_snapshots")
       .select("snapshot_date, net_worth, investments_total")
       .eq("workspace_id", workspaceId)
       .order("snapshot_date", { ascending: true })
       .limit(24),
-    supabase.rpc("net_worth_current", { p_workspace: workspaceId }),
+    getNetWorth(workspaceId),
   ]);
 
   const points = (snapshots ?? []).map((s) => ({
@@ -206,14 +209,13 @@ export async function getWealthEvolutionChart(
     },
   }));
 
-  const current = (currentRows as Record<string, unknown>[] | null)?.[0];
   if (current) {
     const label = new Date().toISOString().slice(0, 7);
     const point = {
       label,
       values: {
-        Patrimônio: String(current.net_worth ?? "0"),
-        Investido: String(current.investments_total ?? "0"),
+        Patrimônio: current.netWorth,
+        Investido: current.investmentsTotal,
       },
     };
     // Substitui o último ponto se for do mês corrente; senão, acrescenta.

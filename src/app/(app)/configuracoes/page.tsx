@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getSessionUser } from "@/lib/supabase/server";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
 import {
   Card,
@@ -15,18 +15,18 @@ import { WorkspaceForm } from "./workspace-form";
 export const metadata: Metadata = { title: "Configurações" };
 
 export default async function ConfiguracoesPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Sessão e workspace já resolvidos pelo layout (memorizados por requisição).
+  const [user, { active }, supabase] = await Promise.all([
+    getSessionUser(),
+    getActiveWorkspace(),
+    createClient(),
+  ]);
 
   const { data: profile } = await supabase
     .from("profiles")
     .select("full_name")
     .eq("id", user!.id)
     .maybeSingle();
-
-  const { active } = await getActiveWorkspace();
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">

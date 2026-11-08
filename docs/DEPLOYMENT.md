@@ -61,6 +61,25 @@ POR WORKSPACE no banco (`workspace_settings.nylo_retention_days` /
      workspaces.
 4. Build: `next build` (inclui typecheck); lint e testes no CI antes do
    deploy.
+5. **Região**: `vercel.json` fixa as funções em `gru1` (São Paulo), ao lado
+   do Supabase `sa-east-1` — cada consulta deixa de atravessar o continente.
+   Se o projeto Supabase estiver em outra região, ajuste `regions`.
+6. **Crons só rodam no deployment de Production.** Confira em Settings →
+   Cron Jobs que os dois jobs aparecem e executam (aba Logs).
+
+## 3.1 Anti-pausa do Supabase (plano gratuito)
+
+O plano gratuito pausa o projeto após 7 dias sem atividade no banco.
+Proteções:
+
+- O cron diário chama `pingDatabase()` **antes** de validar o
+  `CRON_SECRET`: mesmo com segredo/service_role ausentes ele gera atividade
+  real no Postgres (função `public.keepalive()`, migration 0021, executável
+  pela chave anon e sem acesso a dados).
+- `GET /api/keepalive` (público, sem dados): rede de segurança
+  independente da Vercel — cadastre em um monitor gratuito (cron-job.org ou
+  UptimeRobot) a cada 12–24 h.
+- Alternativa definitiva: plano pago do Supabase (não pausa).
 
 ## 4. Scripts (`package.json`)
 

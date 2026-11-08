@@ -41,11 +41,11 @@ export async function updateSession(request: NextRequest) {
     }
   );
 
-  // Obrigatório: getUser() revalida o token no servidor do Supabase e
-  // renova a sessão. Não usar getSession() aqui.
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Obrigatório: getClaims() renova a sessão expirada e verifica a assinatura
+  // do JWT — localmente (sem ida ao servidor) quando o projeto usa chaves
+  // assimétricas, ou no Auth server caso contrário. Não usar getSession().
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims?.sub ? data.claims : null;
 
   const { pathname } = request.nextUrl;
 

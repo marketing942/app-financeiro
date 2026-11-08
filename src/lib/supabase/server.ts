@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
@@ -26,3 +27,26 @@ export async function createClient() {
     }
   );
 }
+
+export type SessionUser = {
+  id: string;
+  email: string;
+  fullName: string | null;
+};
+
+// Usuário da sessão, verificado (assinatura do JWT) e memorizado por
+// requisição: layout e página compartilham a mesma verificação.
+export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  const claims = data?.claims;
+  if (!claims?.sub) return null;
+
+  const metadata = (claims.user_metadata ?? {}) as Record<string, unknown>;
+  return {
+    id: claims.sub,
+    email: typeof claims.email === "string" ? claims.email : "",
+    fullName:
+      typeof metadata.full_name === "string" ? metadata.full_name : null,
+  };
+});

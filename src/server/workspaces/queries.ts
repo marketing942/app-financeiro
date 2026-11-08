@@ -1,4 +1,6 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
+import { after } from "next/server";
 
 import { createClient } from "@/lib/supabase/server";
 import type { MemberRole, PermissionOverrides } from "@/lib/permissions";
@@ -32,7 +34,11 @@ export type PendingInvitation = {
   createdAt: string;
 };
 
-export async function getUserWorkspaces(): Promise<WorkspaceSummary[]> {
+// Memorizado por requisição: layout, página e actions da mesma requisição
+// compartilham uma única consulta de memberships.
+export const getUserWorkspaces = cache(async (): Promise<
+  WorkspaceSummary[]
+> => {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("workspace_members")
@@ -57,14 +63,15 @@ export async function getUserWorkspaces(): Promise<WorkspaceSummary[]> {
       },
     ];
   });
-}
+});
 
 // Espaço ativo: cookie validado contra as memberships reais; sem cookie
-// (ou cookie inválido), usa o primeiro espaço do usuário.
-export async function getActiveWorkspace(): Promise<{
+// (ou cookie inválido), usa o primeiro espaço do usuário. Memorizado por
+// requisição.
+export const getActiveWorkspace = cache(async (): Promise<{
   active: WorkspaceSummary | null;
   all: WorkspaceSummary[];
-}> {
+}> => {
   const all = await getUserWorkspaces();
   if (all.length === 0) return { active: null, all };
 
@@ -72,12 +79,15 @@ export async function getActiveWorkspace(): Promise<{
   const preferred = cookieStore.get(ACTIVE_WORKSPACE_COOKIE)?.value;
   const active = all.find((w) => w.id === preferred) ?? all[0];
 
-  // Atualiza "último acesso" (função com throttle no banco).
+  // Atualiza "último acesso" (throttle no banco) DEPOIS da resposta, sem
+  // atrasar a renderização da página.
   const supabase = await createClient();
-  await supabase.rpc("touch_workspace_access", { ws: active.id });
+  after(async () => {
+    await supabase.rpc("touch_workspace_access", { ws: active.id });
+  });
 
   return { active, all };
-}
+});
 
 export async function getWorkspaceMembers(
   workspaceId: string

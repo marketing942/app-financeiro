@@ -1,3 +1,5 @@
+import { cache } from "react";
+
 import { createClient } from "@/lib/supabase/server";
 import type {
   Asset,
@@ -40,9 +42,11 @@ export async function listAssets(workspaceId: string): Promise<Asset[]> {
   }));
 }
 
-export async function getNetWorth(
+// Memorizado por requisição: o card e o gráfico do dashboard usam o mesmo
+// resultado (uma única chamada a net_worth_current).
+export const getNetWorth = cache(async (
   workspaceId: string
-): Promise<NetWorth | null> {
+): Promise<NetWorth | null> => {
   const supabase = await createClient();
   const { data } = await supabase.rpc("net_worth_current", {
     p_workspace: workspaceId,
@@ -56,7 +60,7 @@ export async function getNetWorth(
     investmentsTotal: String(row.investments_total ?? "0"),
     cashTotal: String(row.cash_total ?? "0"),
   };
-}
+});
 
 export async function listSnapshots(
   workspaceId: string,
