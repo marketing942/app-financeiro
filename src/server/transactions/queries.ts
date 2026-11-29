@@ -33,11 +33,14 @@ export type TransactionRow = {
   seriesId: string | null;
   paymentInstructionId: string | null;
   note: string | null;
+  cardName: string | null;
+  cardColor: string | null;
 };
 
 type RawRow = Record<string, unknown> & {
   category: { name: string; icon: string | null; color: string | null } | null;
   subcategory: { name: string } | null;
+  card: { label: string; color: string | null } | null;
 };
 
 function mapRow(row: RawRow): TransactionRow {
@@ -75,6 +78,8 @@ function mapRow(row: RawRow): TransactionRow {
     seriesId: asString("series_id"),
     paymentInstructionId: asString("payment_instruction_id"),
     note: asString("note"),
+    cardName: row.card?.label ?? null,
+    cardColor: row.card?.color ?? null,
   };
 }
 
@@ -85,7 +90,8 @@ const SELECT_COLUMNS = `id, nature, description, status, planned_amount,
   gross_amount_actual, net_amount_actual, due_date, realized_date,
   competence_month, income_class, category_id, subcategory_id, account_id,
   installment_number, installment_count, series_id, payment_instruction_id,
-  note, category:categories(name, icon, color), subcategory:subcategories(name)`;
+  note, category:categories(name, icon, color), subcategory:subcategories(name),
+  card:payment_methods(label, color)`;
 
 // monthISO: "YYYY-MM"
 export async function listTransactionsByMonth(

@@ -185,7 +185,7 @@ export async function sellAssetAction(input: unknown): Promise<ActionResult> {
   }
 
   revalidatePath("/patrimonio");
-  revalidatePath("/contas");
+  revalidatePath("/configuracoes/contas");
   return { success: true };
 }
 
@@ -195,7 +195,11 @@ export async function deleteSnapshot(input: unknown): Promise<ActionResult> {
   const ctx = await requireContext();
   if (
     !ctx ||
-    !resolvePermission(ctx.workspace.role, ctx.workspace.permissions, "edit_assets")
+    !resolvePermission(
+      ctx.workspace.role,
+      ctx.workspace.permissions,
+      "edit_assets"
+    )
   ) {
     return { error: "Você não tem permissão para gerenciar o patrimônio." };
   }

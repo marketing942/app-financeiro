@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 
 import { createClient } from "@/lib/supabase/server";
+import { cardDueDate } from "@/lib/finance/card";
 import {
   createExpenseSchema,
   createIncomeSchema,
@@ -55,7 +56,7 @@ async function createSeries(
   base: Record<string, unknown>,
   config: SeriesConfig,
   totalAmount: string | null
-): Promise<{ error?: string }> {
+): Promise<{ error?: string; seriesId?: string }> {
   const isInstallment = config.recurrence === "installment";
 
   const { data: series, error } = await ctx.supabase
@@ -88,7 +89,44 @@ async function createSeries(
     }
   );
   if (genError) return { error: GENERIC_ERROR };
-  return {};
+  return { seriesId: series.id };
+}
+
+// Marca a 1ª ocorrência de uma série recém-criada como paga pelo valor dela.
+async function realizeFirstOccurrence(
+  ctx: NonNullable<Awaited<ReturnType<typeof requireMemberContext>>>,
+  seriesId: string,
+  date: string
+): Promise<boolean> {
+  const { data: first } = await ctx.supabase
+    .from("transactions")
+    .select("id, planned_amount")
+    .eq("series_id", seriesId)
+    .eq("workspace_id", ctx.workspace.id)
+    .eq("installment_number", 1)
+    .maybeSingle();
+  if (!first) return false;
+
+  const { error } = await ctx.supabase
+    .from("transactions")
+    .update({
+      status: "realized",
+      actual_amount: first.planned_amount,
+      realized_date: date,
+      updated_by: ctx.user.id,
+    })
+    .eq("id", first.id);
+  if (error) return false;
+
+  await ctx.supabase.from("audit_logs").insert({
+    workspace_id: ctx.workspace.id,
+    user_id: ctx.user.id,
+    action: "transaction.realized",
+    entity_type: "transaction",
+    entity_id: first.id,
+    summary: "Lançamento marcado como realizado na criação",
+  });
+  return true;
 }
 
 export async function createExpense(input: unknown): Promise<ActionResult> {
@@ -103,6 +141,23 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
   if (!ctx) return { error: GENERIC_ERROR };
 
   const d = parsed.data;
+
+  // Cartão: o vencimento vem do cadastro lido no servidor, não do cliente.
+  let dueDate = d.dueDate;
+  if (d.cardId) {
+    const { data: card } = await ctx.supabase
+      .from("payment_methods")
+      .select("closing_day, due_day")
+      .eq("id", d.cardId)
+      .eq("workspace_id", ctx.workspace.id)
+      .eq("kind", "credit")
+      .is("archived_at", null)
+      .maybeSingle();
+    if (!card?.closing_day || !card.due_day) {
+      return { error: "Cartão não encontrado. Atualize a página." };
+    }
+    dueDate = cardDueDate(d.dueDate, card.closing_day, card.due_day);
+  }
 
   // Instrução de pagamento opcional (criada antes, vinculada depois).
   let paymentInstructionId: string | null = null;
@@ -138,12 +193,13 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
     nature: "consumer_expense",
     description: d.description,
     category_id: d.categoryId,
-    subcategory_id: emptyToNull(d.subcategoryId),
     account_id: emptyToNull(d.accountId),
     payment_instruction_id: paymentInstructionId,
-    note: emptyToNull(d.note),
+    ...(d.cardId ? { payment_method_id: d.cardId } : {}),
     created_by: ctx.user.id,
   };
+
+  const paidDate = d.paidDate || dueDate;
 
   if (d.recurrence === "none") {
     const { data, error } = await ctx.supabase
@@ -151,9 +207,16 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
       .insert({
         ...common,
         planned_amount: d.plannedAmount,
-        competence_month: monthOf(d.dueDate),
-        due_date: d.dueDate,
-        status: "planned",
+        competence_month: monthOf(dueDate),
+        due_date: dueDate,
+        ...(d.cardId ? { purchase_date: d.dueDate } : {}),
+        ...(d.paid
+          ? {
+              status: "realized",
+              actual_amount: d.plannedAmount,
+              realized_date: paidDate,
+            }
+          : { status: "planned" }),
       })
       .select("id")
       .single();
@@ -165,7 +228,7 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
       action: "transaction.created",
       entity_type: "transaction",
       entity_id: data.id,
-      summary: `Despesa "${d.description}" criada`,
+      summary: `Despesa "${d.description}" criada${d.paid ? " já paga" : ""}`,
     });
   } else {
     const result = await createSeries(
@@ -174,7 +237,7 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
         ...common,
         nature: "consumer_expense",
         planned_amount: d.recurrence === "installment" ? null : d.plannedAmount,
-        first_due_date: d.dueDate,
+        first_due_date: dueDate,
       },
       { recurrence: d.recurrence, installmentCount: d.installmentCount },
       d.plannedAmount
@@ -188,6 +251,29 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
       entity_type: "transaction_series",
       summary: `Série de despesa "${d.description}" criada`,
     });
+
+    // Parcelas compartilham a data da compra; em recorrências, só a 1ª.
+    if (d.cardId && result.seriesId) {
+      const query = ctx.supabase
+        .from("transactions")
+        .update({ purchase_date: d.dueDate })
+        .eq("series_id", result.seriesId)
+        .eq("workspace_id", ctx.workspace.id);
+      await (d.recurrence === "installment"
+        ? query
+        : query.eq("installment_number", 1));
+    }
+
+    if (d.paid && result.seriesId) {
+      const paid = await realizeFirstOccurrence(ctx, result.seriesId, paidDate);
+      if (!paid) {
+        revalidateAll();
+        return {
+          error:
+            "A despesa foi criada, mas não foi possível marcá-la como paga. Use o botão Pagar na lista.",
+        };
+      }
+    }
   }
 
   revalidateAll();
@@ -298,12 +384,13 @@ export async function updateExpense(input: unknown): Promise<ActionResult> {
     .update({
       description: d.description,
       category_id: d.categoryId,
-      subcategory_id: emptyToNull(d.subcategoryId),
+      // Subcategoria saiu da interface; limpar evita conflito com a nova
+      // categoria (o banco exige que uma pertença à outra).
+      subcategory_id: null,
       account_id: emptyToNull(d.accountId),
       planned_amount: d.plannedAmount,
       due_date: d.dueDate,
       competence_month: monthOf(d.dueDate),
-      note: emptyToNull(d.note),
       updated_by: ctx.user.id,
     })
     .eq("id", d.transactionId)
@@ -395,7 +482,9 @@ export async function updateIncome(input: unknown): Promise<ActionResult> {
   return { success: true };
 }
 
-// Marca recebido/pago (total ou parcial). O planejado nunca é alterado.
+// Marca recebido/pago. `partial` mantém o lançamento em aberto; sem ele o
+// lançamento é quitado, mesmo que o total pago fique abaixo do planejado.
+// O planejado nunca é alterado.
 export async function markRealized(input: unknown): Promise<ActionResult> {
   const parsed = markRealizedSchema.safeParse(input);
   if (!parsed.success) {
@@ -405,33 +494,52 @@ export async function markRealized(input: unknown): Promise<ActionResult> {
   if (!ctx) return { error: GENERIC_ERROR };
 
   const d = parsed.data;
+  const hasAmount = Number(d.amount) > 0;
+  const addInstallment = () =>
+    ctx.supabase.from("transaction_installments").insert({
+      workspace_id: ctx.workspace.id,
+      transaction_id: d.transactionId,
+      amount: d.amount,
+      paid_at: d.date,
+      created_by: ctx.user.id,
+    });
 
   if (d.partial) {
-    const { error } = await ctx.supabase
-      .from("transaction_installments")
-      .insert({
-        workspace_id: ctx.workspace.id,
-        transaction_id: d.transactionId,
-        amount: d.amount,
-        paid_at: d.date,
-        created_by: ctx.user.id,
-      });
+    if (!hasAmount) return { error: "Informe um valor maior que zero." };
+    const { error } = await addInstallment();
     if (error) return { error: GENERIC_ERROR };
   } else {
+    const { count, error: countError } = await ctx.supabase
+      .from("transaction_installments")
+      .select("id", { count: "exact", head: true })
+      .eq("transaction_id", d.transactionId)
+      .eq("workspace_id", ctx.workspace.id);
+    if (countError) return { error: GENERIC_ERROR };
+
     const update: Record<string, unknown> = {
-      realized_date: d.date,
       status: "realized",
       updated_by: ctx.user.id,
     };
-    if (d.grossActual) {
-      update.gross_amount_actual = d.grossActual;
-      update.tax_amount_actual = d.taxActual || "0";
-      update.social_security_amount_actual = d.socialSecurityActual || "0";
-      update.fee_amount_actual = d.feeActual || "0";
-      update.commission_amount_actual = d.commissionActual || "0";
-      update.other_deductions_amount_actual = d.otherDeductionsActual || "0";
+
+    if (count) {
+      // Já houve parciais: este valor soma a elas (o total é calculado pelo
+      // banco) e a quitação só muda o status.
+      if (hasAmount) {
+        const { error } = await addInstallment();
+        if (error) return { error: GENERIC_ERROR };
+      }
     } else {
-      update.actual_amount = d.amount;
+      update.realized_date = d.date;
+      if (d.grossActual) {
+        update.gross_amount_actual = d.grossActual;
+        update.tax_amount_actual = d.taxActual || "0";
+        update.social_security_amount_actual = d.socialSecurityActual || "0";
+        update.fee_amount_actual = d.feeActual || "0";
+        update.commission_amount_actual = d.commissionActual || "0";
+        update.other_deductions_amount_actual = d.otherDeductionsActual || "0";
+      } else {
+        update.actual_amount = d.amount;
+      }
     }
 
     const { data, error } = await ctx.supabase
@@ -541,6 +649,7 @@ export async function postponeTransaction(
     .update({
       due_date: parsed.data.dueDate,
       competence_month: monthOf(parsed.data.dueDate),
+      // Se já houver valor pago, o banco mantém "parcialmente paga".
       status: "planned",
       updated_by: ctx.user.id,
     })

@@ -113,7 +113,7 @@ export async function inviteMember(
   });
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
-  revalidatePath("/membros");
+  revalidatePath("/configuracoes/membros");
   return { success: true, data: { inviteUrl: `${appUrl}/convite/${token}` } };
 }
 
@@ -144,7 +144,7 @@ export async function revokeInvitation(input: unknown): Promise<ActionResult> {
     summary: `Convite revogado (${data.email})`,
   });
 
-  revalidatePath("/membros");
+  revalidatePath("/configuracoes/membros");
   return { success: true };
 }
 
@@ -175,7 +175,7 @@ export async function revokeMember(input: unknown): Promise<ActionResult> {
     summary: "Acesso de assistente revogado",
   });
 
-  revalidatePath("/membros");
+  revalidatePath("/configuracoes/membros");
   return { success: true };
 }
 
@@ -206,7 +206,7 @@ export async function reactivateMember(input: unknown): Promise<ActionResult> {
     summary: "Acesso de assistente reativado",
   });
 
-  revalidatePath("/membros");
+  revalidatePath("/configuracoes/membros");
   return { success: true };
 }
 
@@ -242,7 +242,7 @@ export async function updateMemberPermissions(
     metadata: { permissions: sanitizeOverrides(parsed.data.permissions) },
   });
 
-  revalidatePath("/membros");
+  revalidatePath("/configuracoes/membros");
   return { success: true };
 }
 

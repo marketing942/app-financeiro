@@ -83,18 +83,30 @@ export const createExpenseSchema = z
       .min(1, "Informe a descrição.")
       .max(140, "Descrição muito longa."),
     categoryId: z.string().uuid("Escolha a categoria."),
-    subcategoryId: z.string().uuid().optional().or(z.literal("")),
     accountId: z.string().uuid().optional().or(z.literal("")),
     plannedAmount: nonNegativeMoneySchema,
     dueDate: dateSchema,
-    note: z.string().trim().max(500).optional().or(z.literal("")),
+    // Compra no cartão: `dueDate` passa a ser a DATA DA COMPRA e o servidor
+    // calcula o vencimento pela fatura do cartão.
+    cardId: z.string().uuid().optional().or(z.literal("")),
+    // Despesa já paga no ato do lançamento (em séries, vale para a 1ª).
+    paid: z.boolean().default(false),
+    paidDate: dateSchema.optional().or(z.literal("")),
     paymentInstruction: paymentInstructionSchema.optional(),
     ...seriesFields,
   })
   .refine(
     (data) => data.recurrence !== "installment" || !!data.installmentCount,
     { message: "Informe o número de parcelas.", path: ["installmentCount"] }
-  );
+  )
+  .refine((data) => !data.cardId || data.recurrence !== "weekly", {
+    message: "Compra no cartão não pode repetir semanalmente.",
+    path: ["recurrence"],
+  })
+  .refine((data) => !data.cardId || !data.paid, {
+    message: "Compra no cartão é paga junto com a fatura.",
+    path: ["paid"],
+  });
 
 export const createIncomeSchema = z
   .object({
@@ -142,11 +154,9 @@ export const updateExpenseSchema = z.object({
     .min(1, "Informe a descrição.")
     .max(140, "Descrição muito longa."),
   categoryId: z.string().uuid("Escolha a categoria."),
-  subcategoryId: z.string().uuid().optional().or(z.literal("")),
   accountId: z.string().uuid().optional().or(z.literal("")),
   plannedAmount: nonNegativeMoneySchema,
   dueDate: dateSchema,
-  note: z.string().trim().max(500).optional().or(z.literal("")),
 });
 
 export const updateIncomeSchema = z

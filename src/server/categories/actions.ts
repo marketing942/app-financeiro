@@ -9,9 +9,6 @@ import {
   categorySchema,
   categoryUpdateSchema,
   reorderCategorySchema,
-  subcategoryIdSchema,
-  subcategorySchema,
-  subcategoryUpdateSchema,
 } from "@/lib/validation/finance";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
 
@@ -99,7 +96,7 @@ export async function createCategory(input: unknown): Promise<ActionResult> {
     data.id,
     `Categoria "${parsed.data.name}" criada`
   );
-  revalidatePath("/categorias");
+  revalidatePath("/configuracoes/categorias");
   return { success: true };
 }
 
@@ -136,7 +133,7 @@ export async function updateCategory(input: unknown): Promise<ActionResult> {
     parsed.data.categoryId,
     `Categoria "${parsed.data.name}" atualizada`
   );
-  revalidatePath("/categorias");
+  revalidatePath("/configuracoes/categorias");
   return { success: true };
 }
 
@@ -168,7 +165,7 @@ export async function setCategoryArchived(
     parsed.data.categoryId,
     `Categoria "${data.name}" ${archived ? "arquivada" : "reativada"}`
   );
-  revalidatePath("/categorias");
+  revalidatePath("/configuracoes/categorias");
   return { success: true };
 }
 
@@ -192,39 +189,13 @@ export async function deleteCategory(input: unknown): Promise<ActionResult> {
           "Não é possível excluir: há lançamentos usando esta categoria ou suas subcategorias. Arquive-a em vez de excluir.",
       };
     }
-    if (error.message.includes("not_authorized")) return { error: NO_PERMISSION };
+    if (error.message.includes("not_authorized"))
+      return { error: NO_PERMISSION };
     return { error: GENERIC_ERROR };
   }
   if (!data) return { error: GENERIC_ERROR };
 
-  revalidatePath("/categorias");
-  return { success: true };
-}
-
-export async function deleteSubcategory(input: unknown): Promise<ActionResult> {
-  const parsed = subcategoryIdSchema.safeParse(input);
-  if (!parsed.success) return { error: GENERIC_ERROR };
-
-  const ctx = await requireCategoryEditor();
-  if (!ctx) return { error: NO_PERMISSION };
-
-  const { data, error } = await ctx.supabase.rpc("delete_subcategory", {
-    p_subcategory_id: parsed.data.subcategoryId,
-  });
-
-  if (error) {
-    if (error.message.includes("subcategory_in_use")) {
-      return {
-        error:
-          "Não é possível excluir: há lançamentos usando esta subcategoria. Arquive-a em vez de excluir.",
-      };
-    }
-    if (error.message.includes("not_authorized")) return { error: NO_PERMISSION };
-    return { error: GENERIC_ERROR };
-  }
-  if (!data) return { error: GENERIC_ERROR };
-
-  revalidatePath("/categorias");
+  revalidatePath("/configuracoes/categorias");
   return { success: true };
 }
 
@@ -275,105 +246,6 @@ export async function reorderCategory(input: unknown): Promise<ActionResult> {
     .update({ sort_order: current.sort_order })
     .eq("id", neighbor.id);
 
-  revalidatePath("/categorias");
-  return { success: true };
-}
-
-export async function createSubcategory(input: unknown): Promise<ActionResult> {
-  const parsed = subcategorySchema.safeParse(input);
-  if (!parsed.success) return { error: "Dados inválidos." };
-
-  const ctx = await requireCategoryEditor();
-  if (!ctx) return { error: NO_PERMISSION };
-
-  const { data, error } = await ctx.supabase
-    .from("subcategories")
-    .insert({
-      workspace_id: ctx.workspace.id,
-      category_id: parsed.data.categoryId,
-      name: parsed.data.name,
-    })
-    .select("id")
-    .single();
-
-  if (error || !data) {
-    if (error?.code === "23505") {
-      return { error: "Já existe uma subcategoria ativa com esse nome." };
-    }
-    return { error: GENERIC_ERROR };
-  }
-
-  await audit(
-    ctx,
-    "subcategory.created",
-    "subcategory",
-    data.id,
-    `Subcategoria "${parsed.data.name}" criada`
-  );
-  revalidatePath("/categorias");
-  return { success: true };
-}
-
-export async function updateSubcategory(input: unknown): Promise<ActionResult> {
-  const parsed = subcategoryUpdateSchema.safeParse(input);
-  if (!parsed.success) return { error: "Dados inválidos." };
-
-  const ctx = await requireCategoryEditor();
-  if (!ctx) return { error: NO_PERMISSION };
-
-  const { data, error } = await ctx.supabase
-    .from("subcategories")
-    .update({ name: parsed.data.name })
-    .eq("id", parsed.data.subcategoryId)
-    .eq("workspace_id", ctx.workspace.id)
-    .select("id")
-    .maybeSingle();
-
-  if (error || !data) {
-    if (error?.code === "23505") {
-      return { error: "Já existe uma subcategoria ativa com esse nome." };
-    }
-    return { error: GENERIC_ERROR };
-  }
-
-  await audit(
-    ctx,
-    "subcategory.updated",
-    "subcategory",
-    parsed.data.subcategoryId,
-    `Subcategoria renomeada para "${parsed.data.name}"`
-  );
-  revalidatePath("/categorias");
-  return { success: true };
-}
-
-export async function setSubcategoryArchived(
-  input: unknown,
-  archived: boolean
-): Promise<ActionResult> {
-  const parsed = subcategoryIdSchema.safeParse(input);
-  if (!parsed.success) return { error: GENERIC_ERROR };
-
-  const ctx = await requireCategoryEditor();
-  if (!ctx) return { error: NO_PERMISSION };
-
-  const { data, error } = await ctx.supabase
-    .from("subcategories")
-    .update({ archived_at: archived ? new Date().toISOString() : null })
-    .eq("id", parsed.data.subcategoryId)
-    .eq("workspace_id", ctx.workspace.id)
-    .select("name")
-    .maybeSingle();
-
-  if (error || !data) return { error: GENERIC_ERROR };
-
-  await audit(
-    ctx,
-    archived ? "subcategory.archived" : "subcategory.unarchived",
-    "subcategory",
-    parsed.data.subcategoryId,
-    `Subcategoria "${data.name}" ${archived ? "arquivada" : "reativada"}`
-  );
-  revalidatePath("/categorias");
+  revalidatePath("/configuracoes/categorias");
   return { success: true };
 }

@@ -91,28 +91,6 @@ export const categoryUpdateSchema = categorySchema
 
 export const categoryIdSchema = z.object({ categoryId: z.string().uuid() });
 
-export const subcategorySchema = z.object({
-  categoryId: z.string().uuid(),
-  name: z
-    .string()
-    .trim()
-    .min(1, "Informe o nome da subcategoria.")
-    .max(60, "Nome muito longo."),
-});
-
-export const subcategoryUpdateSchema = z.object({
-  subcategoryId: z.string().uuid(),
-  name: z
-    .string()
-    .trim()
-    .min(1, "Informe o nome da subcategoria.")
-    .max(60, "Nome muito longo."),
-});
-
-export const subcategoryIdSchema = z.object({
-  subcategoryId: z.string().uuid(),
-});
-
 export const reorderCategorySchema = z.object({
   categoryId: z.string().uuid(),
   direction: z.enum(["up", "down"]),
@@ -120,3 +98,30 @@ export const reorderCategorySchema = z.object({
 
 export type AccountInput = z.input<typeof accountSchema>;
 export type CategoryInput = z.input<typeof categorySchema>;
+
+const cardDaySchema = z.coerce
+  .number({ message: "Informe um dia de 1 a 31." })
+  .int("Informe um dia de 1 a 31.")
+  .min(1, "Informe um dia de 1 a 31.")
+  .max(31, "Informe um dia de 1 a 31.");
+
+// Cartão de crédito: nenhum dado sensível (número, CVV, validade).
+export const cardSchema = z.object({
+  label: z
+    .string()
+    .trim()
+    .min(1, "Informe o nome do cartão.")
+    .max(60, "Nome muito longo."),
+  institution: z.string().trim().min(1, "Informe o banco.").max(80),
+  color: hexColorSchema.optional(),
+  closingDay: cardDaySchema,
+  dueDay: cardDaySchema,
+});
+
+export const cardUpdateSchema = cardSchema.extend({
+  cardId: z.string().uuid(),
+});
+
+export const cardIdSchema = z.object({ cardId: z.string().uuid() });
+
+export type CardInput = z.input<typeof cardSchema>;

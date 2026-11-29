@@ -3,6 +3,7 @@ import { Wallet } from "lucide-react";
 
 import { getActiveWorkspace } from "@/server/workspaces/queries";
 import { getAccounts } from "@/server/accounts/queries";
+import { getCards } from "@/server/cards/queries";
 import {
   Card,
   CardDescription,
@@ -11,14 +12,23 @@ import {
 } from "@/components/ui/card";
 import { AccountDialog } from "./account-dialog";
 import { AccountCard } from "./account-card";
+import { CardDialog } from "./card-dialog";
+import { CardItem } from "./card-item";
 
-export const metadata: Metadata = { title: "Contas" };
+export const metadata: Metadata = { title: "Contas e Cartões" };
 
 export default async function ContasPage() {
   const { active } = await getActiveWorkspace();
   if (!active) return null;
 
-  const accounts = await getAccounts(active.id);
+  const [accounts, cards] = await Promise.all([
+    getAccounts(active.id),
+    getCards(active.id),
+  ]);
+  // Ativos primeiro.
+  const sortedCards = [...cards].sort(
+    (a, b) => Number(!!a.archivedAt) - Number(!!b.archivedAt)
+  );
   const canManage = active.role === "owner";
   const activeAccounts = accounts.filter((a) => !a.archivedAt);
   const archivedAccounts = accounts.filter((a) => a.archivedAt);
@@ -27,13 +37,8 @@ export default async function ContasPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Contas financeiras
-          </h1>
-          <p className="text-muted-foreground text-sm">
-            Onde o dinheiro está. O saldo calculado passa a aparecer quando os
-            lançamentos entrarem (Fase 4).
-          </p>
+          <h2 className="text-lg font-semibold">Contas</h2>
+          <p className="text-muted-foreground text-sm">Onde o dinheiro está.</p>
         </div>
         {canManage && <AccountDialog />}
       </div>
@@ -79,6 +84,35 @@ export default async function ContasPage() {
           ))}
         </section>
       )}
+
+      <section aria-labelledby="cards-title" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="cards-title" className="text-lg font-semibold">
+              Cartões de crédito
+            </h2>
+            <p className="text-muted-foreground text-sm">
+              Usados nas despesas para calcular o vencimento da fatura.
+            </p>
+          </div>
+          <CardDialog />
+        </div>
+        {sortedCards.length === 0 ? (
+          <p className="text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
+            Nenhum cartão cadastrado.
+          </p>
+        ) : (
+          <ul className="bg-card divide-y rounded-lg border">
+            {sortedCards.map((card) => (
+              <CardItem
+                key={card.id}
+                card={card}
+                canDelete={active.role === "owner"}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

@@ -96,9 +96,9 @@ Composição das parcelas:
   realizadas **com `purpose_classification='personal_consumption'`**.
   Finalidade `investment`/`commercial_project`/`other` **nunca** entra;
 - **investimentos** = `nature='investment_contribution'` realizadas
-  (aportes pessoais; aportes em projetos comerciais contam como capital do
-  projeto e são exibidos à parte, sem entrar nos 30% — decisão documentada:
-  os 30% medem construção de patrimônio pessoal direto).
+  (**incluem** os aportes destinados a projetos/negócios — decisão do
+  proprietário em 2026-11-29). O resumo do Dashboard e a série mensal
+  continuam sem projetos, então "Aportes" ali pode ser menor que na regra.
 
 ## 5. Patrimônio
 

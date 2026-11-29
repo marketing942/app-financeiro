@@ -10,24 +10,18 @@ import {
 } from "@/server/transactions/queries";
 import { getCategories } from "@/server/categories/queries";
 import { getAccounts } from "@/server/accounts/queries";
+import { getCards } from "@/server/cards/queries";
 import { decimalToCents, formatBRL, formatCentsBRL } from "@/lib/finance/money";
-import {
-  EXPENSE_STATUS_LABELS,
-  formatDateBR,
-  STATUS_BADGE_VARIANTS,
-} from "@/lib/finance/labels";
 import { getIcon } from "@/lib/icons";
-import { Badge } from "@/components/ui/badge";
 import {
   Card,
-  CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
 import { MonthNav } from "@/components/month-nav";
-import { TransactionActions } from "@/components/transactions/transaction-actions";
 import { ExpenseDialog } from "./expense-dialog";
+import { ExpenseRow } from "./expense-row";
 
 export const metadata: Metadata = { title: "Despesas" };
 
@@ -54,24 +48,18 @@ export default async function DespesasPage({
   const { active } = await getActiveWorkspace();
   if (!active) return null;
 
-  const [expenses, cashflow, categories, accounts] = await Promise.all([
+  const [expenses, cashflow, categories, accounts, cards] = await Promise.all([
     listTransactionsByMonth(active.id, month, ["consumer_expense"]),
     getMonthlyCashflow(active.id, month),
     getCategories(active.id, "expense"),
     getAccounts(active.id),
+    getCards(active.id),
   ]);
 
-  // Opções (categoria → subcategoria e contas) reutilizadas na criação e na
-  // edição de despesas.
+  // Opções de categoria e conta reutilizadas na criação e na edição.
   const categoryOptions = categories
     .filter((c) => !c.archivedAt)
-    .map((c) => ({
-      id: c.id,
-      name: c.name,
-      subcategories: c.subcategories
-        .filter((s) => !s.archivedAt)
-        .map((s) => ({ id: s.id, name: s.name })),
-    }));
+    .map((c) => ({ id: c.id, name: c.name }));
   const accountOptions = accounts
     .filter((a) => !a.archivedAt)
     .map((a) => ({ id: a.id, name: a.name }));
@@ -95,13 +83,13 @@ export default async function DespesasPage({
   ];
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-3 sm:gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Despesas</h1>
-          <p className="text-muted-foreground text-sm">
-            Categoria → subcategoria → lançamento. “Sem demanda” fica visível
-            sem entrar nos totais.
+          <p className="text-muted-foreground hidden text-sm sm:block">
+            Lançamentos por categoria. “Sem demanda” fica visível sem entrar nos
+            totais.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -109,32 +97,24 @@ export default async function DespesasPage({
           <ExpenseDialog
             categories={categoryOptions}
             accounts={accountOptions}
+            cards={cards.filter((c) => !c.archivedAt)}
           />
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <Card>
-          <CardContent className="flex flex-col gap-1">
-            <span className="text-muted-foreground text-xs">
-              Previsto no mês
-            </span>
-            <span className="text-sm font-semibold tabular-nums">
-              {formatBRL(totals.planned)}
-            </span>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="flex flex-col gap-1">
-            <span className="text-muted-foreground text-xs">
-              Realizado no mês
-            </span>
-            <span className="text-sm font-semibold tabular-nums">
-              {formatBRL(totals.actual)}
-            </span>
-          </CardContent>
-        </Card>
-      </div>
+      <dl className="bg-card grid grid-cols-2 divide-x rounded-lg border">
+        {[
+          { label: "Previsto no mês", value: totals.planned },
+          { label: "Realizado no mês", value: totals.actual },
+        ].map((total) => (
+          <div key={total.label} className="px-3 py-2">
+            <dt className="text-muted-foreground text-xs">{total.label}</dt>
+            <dd className="text-sm font-semibold tabular-nums">
+              {formatBRL(total.value)}
+            </dd>
+          </div>
+        ))}
+      </dl>
 
       {expenses.length === 0 ? (
         <Card className="border-dashed">
@@ -155,7 +135,7 @@ export default async function DespesasPage({
           <section
             key={category?.id ?? "none"}
             aria-label={category?.name ?? "Sem categoria"}
-            className="flex flex-col gap-2"
+            className="flex flex-col gap-1.5"
           >
             <div className="flex items-center gap-2">
               <span
@@ -178,50 +158,16 @@ export default async function DespesasPage({
                 {formatCentsBRL(sum(rows, "plannedAmount"))}
               </span>
             </div>
-            <div className="flex flex-col gap-2">
+            <ul className="bg-card divide-y rounded-lg border">
               {rows.map((row) => (
-                <Card key={row.id}>
-                  <CardContent className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium break-words">
-                          {row.description}
-                          {row.installmentNumber
-                            ? ` (${row.installmentNumber}/${row.installmentCount})`
-                            : ""}
-                        </span>
-                        <Badge variant={STATUS_BADGE_VARIANTS[row.status]}>
-                          {EXPENSE_STATUS_LABELS[row.status]}
-                        </Badge>
-                      </div>
-                      <span className="text-muted-foreground text-xs">
-                        {row.subcategoryName ? `${row.subcategoryName} · ` : ""}
-                        Vence {formatDateBR(row.dueDate)}
-                        {row.paymentInstructionId
-                          ? " · com dados de pagamento"
-                          : ""}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 sm:justify-end">
-                      <div className="flex flex-col items-start tabular-nums sm:items-end">
-                        <span className="text-sm font-semibold">
-                          {formatBRL(row.actualAmount ?? "0")}
-                        </span>
-                        <span className="text-muted-foreground text-xs">
-                          de {formatBRL(row.plannedAmount)} previsto
-                        </span>
-                      </div>
-                      <TransactionActions
-                        row={row}
-                        kind="expense"
-                        expenseCategories={categoryOptions}
-                        accounts={accountOptions}
-                      />
-                    </div>
-                  </CardContent>
-                </Card>
+                <ExpenseRow
+                  key={row.id}
+                  row={row}
+                  categories={categoryOptions}
+                  accounts={accountOptions}
+                />
               ))}
-            </div>
+            </ul>
           </section>
         ))
       )}

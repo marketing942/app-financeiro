@@ -195,3 +195,35 @@ Aceite: os 33 critérios de aceite do projeto verificados um a um.
 | 11 — Dashboard               | ✅     | 2026-07-12   | (a) Motor de alertas cobre 21 regras recomputáveis + `nylo_insight` reservada (inserida pela Nylo em versão futura); recomputação manual pelo botão do painel — agendamento diário via cron entra na Fase 13; (b) `category_limits` criada com motor e testes; a UI de definição de limites por categoria entra na página Categorias quando priorizada (hoje só via banco); (c) filtros de período do Dashboard: navegação mensal (padrão do app) — visões anual/5/10/15 anos ficam para Relatórios (Fase 12); (d) card da Nylo leva ao chat (pergunta rápida inline embarca quando houver demanda); (e) botão de privacidade borra valores via CSS e persiste no dispositivo.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 12 — Relatórios              | ✅     | 2026-07-12   | (a) Relatórios cobrem resumo do período, demonstrativo de receitas, despesas por categoria (ordenável), evolução mensal, resumo mês a mês e 50/20/30 — mesmas funções SQL do Dashboard (consistência testada: Σ meses = resumo do período); (b) CSV com BOM + `;` (Excel pt-BR) em dois formatos (categorias e mensal) via endpoint autenticado; (c) impressão via stylesheet dedicada (esconde a moldura do app); (d) resumo descritivo da Nylo pelo chat (ferramenta `gerar_relatorio` já disponível) — resumo inline na página quando a chave estiver configurada em produção; (e) relatórios por área adicional (investimentos/dívidas/patrimônio em tabela própria) podem ser adicionados sob demanda — as fontes SQL já existem.                                                                                                                                                                                                                                                                                                                                                                                       |
 | 13 — Qualidade e entrega     | ✅     | 2026-07-12   | (a) Cron completo: `run_daily_maintenance` (atrasos + horizonte de recorrências + alertas de todos os workspaces + expiração de conversas) e `create_monthly_snapshots` corrigido — sob service_role gravava ZEROS; agora impersona o dono de cada workspace (bug pego por teste novo); endpoints `/api/cron/*` + `vercel.json` autenticados por `CRON_SECRET`; (b) middleware corrigido: rotas `/api` não são mais redirecionadas para /login (o redirect quebraria os crons da Vercel e devolvia HTML em vez de 401 — pego pelo E2E novo); (c) E2E ampliado de 10 para 54 execuções (proteção de TODAS as rotas privadas, APIs negando sem sessão, cron exigindo segredo, acessibilidade das páginas públicas: idioma, labels, teclado, erros anunciados); (d) fluxos E2E autenticados (17 fluxos completos) exigem projeto Supabase real — roteiro em SECURITY.md §9/PROJECT_SPEC, executar contra staging no go-live (checklist em DEPLOYMENT.md); (e) suítes finais: 43 unitários + 80 testes de banco real + 54 E2E; itens dependentes de ambiente (OpenAI, Storage, e-mail, staging) listados no checklist de deploy. |     |
+
+## Melhorias pós-entrega (2026-11-29)
+
+- Despesa pode ser criada já paga (em séries, vale para a 1ª ocorrência).
+- No pagamento, o usuário escolhe quitar (mesmo abaixo do previsto) ou manter
+  em aberto; quitar após parciais soma ao já pago.
+- Relatórios incorporado ao Dashboard (abas Resumo, Relatórios, Patrimônio e
+  metas); `/relatorios` redireciona. A API de CSV não mudou.
+- Observação e subcategoria saíram da interface de despesas (e a gestão de
+  subcategorias saiu de Categorias). Colunas e dados antigos permanecem no
+  banco; editar uma despesa antiga remove o vínculo de subcategoria dela. Isto
+  substitui o que PROJECT_SPEC descreve sobre subcategorias na interface.
+
+Pendências reais: fluxos autenticados (criar já paga, quitar, abas do
+Dashboard) não foram exercitados contra um Supabase real; quitar após parciais
+usa duas escritas (se a segunda falhar, basta quitar de novo com valor 0).
+- Lista de despesas compactada (duas linhas de texto por lançamento).
+- Parciais sobrevivem a adiar/reativar (migração 0022; precisa ser aplicada
+  no Supabase de produção, e corrige os registros já afetados).
+- A rosca 50/20/30 citada em PROJECT_SPEC §6 e §12 virou barras com a marca
+  do limite no Dashboard.
+- 50/20/30 continua contando aportes em projetos (CALCULATIONS §4 ajustado e
+  aviso no Dashboard).
+- Contas, Categorias e Membros viraram abas de Configurações (rotas antigas
+  redirecionam); "Contas" passou a "Contas e Cartões".
+- Cartões de crédito em `payment_methods` (migração 0023), com dia de
+  fechamento e de vencimento. Despesa no cartão recebe o vencimento da fatura;
+  o tipo de conta "Cartão de crédito" não é mais oferecido para novas contas.
+
+Pendências reais: editar uma despesa não troca o cartão; não há visão de
+fatura nem "pagar fatura" de uma vez; fluxo logado não testado.
+

@@ -69,7 +69,7 @@ export async function createAccount(input: unknown): Promise<ActionResult> {
     summary: `Conta "${parsed.data.name}" criada`,
   });
 
-  revalidatePath("/contas");
+  revalidatePath("/configuracoes/contas");
   return { success: true };
 }
 
@@ -115,7 +115,7 @@ export async function updateAccount(input: unknown): Promise<ActionResult> {
     summary: `Conta "${parsed.data.name}" atualizada`,
   });
 
-  revalidatePath("/contas");
+  revalidatePath("/configuracoes/contas");
   return { success: true };
 }
 
@@ -140,7 +140,7 @@ export async function deleteAccount(input: unknown): Promise<ActionResult> {
   }
   if (!data) return { error: GENERIC_ERROR };
 
-  revalidatePath("/contas");
+  revalidatePath("/configuracoes/contas");
   return { success: true };
 }
 
@@ -176,6 +176,6 @@ export async function setAccountArchived(
     summary: `Conta "${data.name}" ${archived ? "arquivada" : "reativada"}`,
   });
 
-  revalidatePath("/contas");
+  revalidatePath("/configuracoes/contas");
   return { success: true };
 }

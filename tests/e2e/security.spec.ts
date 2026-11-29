@@ -19,6 +19,9 @@ const PROTECTED_ROUTES = [
   "/categorias",
   "/membros",
   "/configuracoes",
+  "/configuracoes/contas",
+  "/configuracoes/categorias",
+  "/configuracoes/membros",
 ];
 
 for (const route of PROTECTED_ROUTES) {

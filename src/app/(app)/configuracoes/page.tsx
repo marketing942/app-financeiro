@@ -30,8 +30,6 @@ export default async function ConfiguracoesPage() {
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">
-      <h1 className="text-2xl font-semibold tracking-tight">Configurações</h1>
-
       <Card>
         <CardHeader>
           <CardTitle>Perfil</CardTitle>

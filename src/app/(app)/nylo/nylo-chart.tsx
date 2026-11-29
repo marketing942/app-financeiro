@@ -43,13 +43,20 @@ function tooltipFormatter(value: unknown): string {
   return formatBRL(Number(value).toFixed(2));
 }
 
-export function NyloChart({ chart }: { chart: ChartPayload }) {
+// `bare` = sem moldura/título próprios (quando já está dentro de um card).
+export function NyloChart({
+  chart,
+  bare = false,
+}: {
+  chart: ChartPayload;
+  bare?: boolean;
+}) {
   const rows = toRows(chart);
   const seriesKeys = Object.keys(chart.points[0]?.values ?? {});
 
   return (
-    <figure className="bg-muted/40 rounded-lg border p-3">
-      <figcaption className="mb-2 text-sm font-medium">
+    <figure className={bare ? "" : "bg-muted/40 rounded-lg border p-3"}>
+      <figcaption className={bare ? "sr-only" : "mb-2 text-sm font-medium"}>
         {chart.title}
       </figcaption>
       <div className="h-64 w-full">
@@ -106,9 +113,11 @@ export function NyloChart({ chart }: { chart: ChartPayload }) {
           )}
         </ResponsiveContainer>
       </div>
-      <p className="text-muted-foreground mt-1 text-xs">
-        Dados agregados do banco — valores em R$.
-      </p>
+      {!bare && (
+        <p className="text-muted-foreground mt-1 text-xs">
+          Dados agregados do banco — valores em R$.
+        </p>
+      )}
     </figure>
   );
 }

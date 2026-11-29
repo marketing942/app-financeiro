@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState, useTransition, type ReactNode } from "react";
-import { useForm } from "react-hook-form";
+import { useState, useTransition, type ReactNode } from "react";
+import Link from "next/link";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ChevronDown, ChevronUp, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -12,14 +13,18 @@ import {
   type CreateExpenseInput,
 } from "@/lib/validation/transactions";
 import type { TransactionRow } from "@/server/transactions/queries";
+import type { CreditCard } from "@/server/cards/queries";
+import { cardDueDate } from "@/lib/finance/card";
 import {
   PAYMENT_METHOD_LABELS,
   PIX_KEY_TYPE_LABELS,
   RECURRENCE_LABELS,
+  formatDateBR,
   type PaymentMethodKind,
   type RecurrenceOption,
 } from "@/lib/finance/labels";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -38,12 +43,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-export type CategoryOption = {
-  id: string;
-  name: string;
-  subcategories: { id: string; name: string }[];
-};
+export type CategoryOption = { id: string; name: string };
 export type Option = { id: string; name: string };
+
+// Data local do navegador em yyyy-MM-dd (toISOString viraria o dia à noite).
+function today(): string {
+  return new Date().toLocaleDateString("en-CA");
+}
 
 // Modo texto (comma) para os campos monetários prefilados na edição.
 function toInputMoney(value: string | null | undefined): string {
@@ -53,6 +59,7 @@ function toInputMoney(value: string | null | undefined): string {
 export function ExpenseDialog({
   categories,
   accounts,
+  cards = [],
   transaction,
   open: openProp,
   onOpenChange,
@@ -60,6 +67,8 @@ export function ExpenseDialog({
 }: {
   categories: CategoryOption[];
   accounts: Option[];
+  // Cartões ativos (só usados na criação).
+  cards?: CreditCard[];
   // Presença de `transaction` = modo edição (diálogo controlado pelo pai).
   transaction?: TransactionRow;
   open?: boolean;
@@ -74,15 +83,15 @@ export function ExpenseDialog({
   const [categoryId, setCategoryId] = useState<string>(
     transaction?.categoryId ?? ""
   );
-  const [subcategoryId, setSubcategoryId] = useState<string>(
-    transaction?.subcategoryId ?? ""
-  );
   const [accountId, setAccountId] = useState<string>(
     transaction?.accountId ?? ""
   );
   const [recurrence, setRecurrence] = useState<RecurrenceOption>("none");
   const [showPayment, setShowPayment] = useState(false);
+  const [paid, setPaid] = useState(false);
+  const [paidDate, setPaidDate] = useState(today);
   const [method, setMethod] = useState<string>("");
+  const [cardId, setCardId] = useState<string>("");
   const [pixKeyType, setPixKeyType] = useState<string>("");
   const [serverError, setServerError] = useState<string>();
   const [isPending, startTransition] = useTransition();
@@ -92,25 +101,39 @@ export function ExpenseDialog({
     defaultValues: {
       description: transaction?.description ?? "",
       categoryId: transaction?.categoryId ?? "",
-      subcategoryId: transaction?.subcategoryId ?? "",
       accountId: transaction?.accountId ?? "",
       plannedAmount: toInputMoney(transaction?.plannedAmount),
-      dueDate: transaction?.dueDate ?? new Date().toISOString().slice(0, 10),
+      dueDate: transaction?.dueDate ?? today(),
       recurrence: "none",
-      note: transaction?.note ?? "",
       paymentInstruction: {},
     },
   });
 
-  const subcategories = useMemo(
-    () => categories.find((c) => c.id === categoryId)?.subcategories ?? [],
-    [categories, categoryId]
-  );
+  const isCard = !isEdit && method === "credit";
+  const card = isCard ? cards.find((c) => c.id === cardId) : undefined;
+  const baseDate = useWatch({ control: form.control, name: "dueDate" });
+  const invoiceDue =
+    card && baseDate
+      ? cardDueDate(baseDate, card.closingDay, card.dueDay)
+      : null;
+
+  function chooseMethod(value: string) {
+    setMethod(value === "none" ? "" : value);
+    if (value === "credit") {
+      setPaid(false);
+      if (recurrence === "weekly") setRecurrence("none");
+      if (cards.length === 1) setCardId(cards[0].id);
+    }
+  }
 
   function onSubmit(values: CreateExpenseInput) {
     setServerError(undefined);
     if (!categoryId) {
       setServerError("Escolha a categoria da despesa.");
+      return;
+    }
+    if (isCard && !card) {
+      setServerError("Escolha o cartão usado na compra.");
       return;
     }
     startTransition(async () => {
@@ -119,38 +142,50 @@ export function ExpenseDialog({
             transactionId: transaction!.id,
             description: values.description,
             categoryId,
-            subcategoryId,
             accountId,
             plannedAmount: values.plannedAmount,
             dueDate: values.dueDate,
-            note: values.note,
           })
         : await createExpense({
             ...values,
             categoryId,
-            subcategoryId,
             accountId,
             recurrence,
-            paymentInstruction: showPayment
-              ? {
-                  ...values.paymentInstruction,
-                  method: method || undefined,
-                  pixKeyType: pixKeyType || undefined,
-                }
-              : undefined,
+            cardId: card?.id ?? "",
+            paid,
+            paidDate: paid ? paidDate : "",
+            paymentInstruction: card
+              ? undefined
+              : showPayment || method
+                ? {
+                    ...values.paymentInstruction,
+                    method: method || undefined,
+                    pixKeyType: pixKeyType || undefined,
+                  }
+                : undefined,
           });
       if ("error" in result) {
         setServerError(result.error);
       } else {
-        toast.success(isEdit ? "Despesa atualizada." : "Despesa registrada.");
+        toast.success(
+          isEdit
+            ? "Despesa atualizada."
+            : paid
+              ? "Despesa registrada como paga."
+              : "Despesa registrada."
+        );
         setOpen(false);
         if (!isEdit) {
           form.reset();
           setCategoryId("");
-          setSubcategoryId("");
           setAccountId("");
           setRecurrence("none");
           setShowPayment(false);
+          setMethod("");
+          setCardId("");
+          setPixKeyType("");
+          setPaid(false);
+          setPaidDate(today());
         }
       }
     });
@@ -188,64 +223,98 @@ export function ExpenseDialog({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-2">
-            <Label>Categoria</Label>
-            <Select
-              value={categoryId}
-              onValueChange={(v) => {
-                setCategoryId(v);
-                setSubcategoryId("");
-                form.setValue("categoryId", v, { shouldValidate: true });
-                form.setValue("subcategoryId", "");
-              }}
+        <div className="flex flex-col gap-2">
+          <Label>Categoria</Label>
+          <Select
+            value={categoryId}
+            onValueChange={(v) => {
+              setCategoryId(v);
+              form.setValue("categoryId", v, { shouldValidate: true });
+            }}
+          >
+            <SelectTrigger
+              className="w-full"
+              aria-invalid={!!errors.categoryId}
             >
-              <SelectTrigger className="w-full" aria-invalid={!!errors.categoryId}>
-                <SelectValue placeholder="Escolher categoria" />
-              </SelectTrigger>
-              <SelectContent>
-                {categories.map((cat) => (
-                  <SelectItem key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {errors.categoryId && (
-              <p className="text-destructive text-sm">
-                {errors.categoryId.message}
+              <SelectValue placeholder="Escolher categoria" />
+            </SelectTrigger>
+            <SelectContent>
+              {categories.map((cat) => (
+                <SelectItem key={cat.id} value={cat.id}>
+                  {cat.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {errors.categoryId && (
+            <p className="text-destructive text-sm">
+              {errors.categoryId.message}
+            </p>
+          )}
+        </div>
+
+        {!isEdit && (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="expense-method">Forma de pagamento</Label>
+              <Select value={method || "none"} onValueChange={chooseMethod}>
+                <SelectTrigger id="expense-method" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Não informar</SelectItem>
+                  <SelectItem value="credit">Cartão de crédito</SelectItem>
+                  {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethodKind[])
+                    .filter(
+                      (v) => v !== "credit" && v !== "credit_installments"
+                    )
+                    .map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {PAYMENT_METHOD_LABELS[value]}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {isCard && cards.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="expense-card">Cartão</Label>
+                <Select value={cardId} onValueChange={setCardId}>
+                  <SelectTrigger id="expense-card" className="w-full">
+                    <SelectValue placeholder="Escolher cartão" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {cards.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.label}
+                        {c.institution ? ` (${c.institution})` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {isCard && cards.length === 0 && (
+              <p className="text-muted-foreground self-end text-sm">
+                Nenhum cartão cadastrado.{" "}
+                <Link
+                  href="/configuracoes/contas"
+                  className="text-primary underline"
+                >
+                  Cadastrar cartão
+                </Link>
               </p>
             )}
           </div>
-          <div className="flex flex-col gap-2">
-            <Label>Subcategoria (opcional)</Label>
-            <Select
-              value={subcategoryId}
-              onValueChange={(v) => {
-                setSubcategoryId(v);
-                form.setValue("subcategoryId", v);
-              }}
-              disabled={subcategories.length === 0}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue
-                  placeholder={subcategories.length === 0 ? "—" : "Escolher"}
-                />
-              </SelectTrigger>
-              <SelectContent>
-                {subcategories.map((sub) => (
-                  <SelectItem key={sub.id} value={sub.id}>
-                    {sub.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
+        )}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="flex flex-col gap-2">
-            <Label htmlFor="expense-amount">Valor previsto (R$)</Label>
+            <Label htmlFor="expense-amount">
+              {paid && recurrence !== "installment"
+                ? "Valor pago (R$)"
+                : "Valor previsto (R$)"}
+            </Label>
             <Input
               id="expense-amount"
               inputMode="decimal"
@@ -260,7 +329,9 @@ export function ExpenseDialog({
             )}
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="expense-due">Vencimento</Label>
+            <Label htmlFor="expense-due">
+              {isCard ? "Data da compra" : "Vencimento"}
+            </Label>
             <Input
               id="expense-due"
               type="date"
@@ -291,6 +362,21 @@ export function ExpenseDialog({
           </div>
         </div>
 
+        {invoiceDue && card && (
+          <p
+            className="bg-accent text-accent-foreground rounded-md px-3 py-2 text-sm"
+            aria-live="polite"
+          >
+            {recurrence === "none"
+              ? "Vence na fatura de "
+              : "A primeira vence em "}
+            <strong>{formatDateBR(invoiceDue)}</strong>
+            {recurrence === "none"
+              ? "."
+              : `; as próximas, todo dia ${card.dueDay}.`}
+          </p>
+        )}
+
         {!isEdit && (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -304,13 +390,13 @@ export function ExpenseDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {(Object.keys(RECURRENCE_LABELS) as RecurrenceOption[]).map(
-                      (value) => (
+                    {(Object.keys(RECURRENCE_LABELS) as RecurrenceOption[])
+                      .filter((value) => !isCard || value !== "weekly")
+                      .map((value) => (
                         <SelectItem key={value} value={value}>
                           {RECURRENCE_LABELS[value]}
                         </SelectItem>
-                      )
-                    )}
+                      ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -340,120 +426,138 @@ export function ExpenseDialog({
               </p>
             )}
 
-            <button
-              type="button"
-              className="text-primary flex items-center gap-1 self-start text-xs underline-offset-4 hover:underline"
-              onClick={() => setShowPayment((v) => !v)}
-            >
-              {showPayment ? (
-                <ChevronUp className="size-3" />
-              ) : (
-                <ChevronDown className="size-3" />
-              )}
-              Dados de pagamento (opcional)
-            </button>
-
-            {showPayment && (
-              <fieldset className="flex flex-col gap-3 rounded-md border p-3">
-                <legend className="px-1 text-sm font-medium">
-                  Como pagar (nunca armazene senha, CVV ou nº completo de cartão)
-                </legend>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="flex flex-col gap-1">
-                    <Label>Forma de pagamento</Label>
-                    <Select value={method} onValueChange={setMethod}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Escolher" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {(
-                          Object.keys(
-                            PAYMENT_METHOD_LABELS
-                          ) as PaymentMethodKind[]
-                        ).map((value) => (
-                          <SelectItem key={value} value={value}>
-                            {PAYMENT_METHOD_LABELS[value]}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <Label htmlFor="pi-payee">Favorecido</Label>
-                    <Input
-                      id="pi-payee"
-                      {...form.register("paymentInstruction.payee")}
+            {!isCard && (
+              <>
+                <div className="bg-muted/50 flex flex-col gap-3 rounded-md border p-3">
+                  <label className="flex items-center gap-2 text-sm font-medium">
+                    <Checkbox
+                      checked={paid}
+                      onCheckedChange={(checked) => setPaid(checked === true)}
                     />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <Label>Tipo de chave Pix</Label>
-                    <Select value={pixKeyType} onValueChange={setPixKeyType}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Escolher" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(PIX_KEY_TYPE_LABELS).map(
-                          ([value, label]) => (
-                            <SelectItem key={value} value={value}>
-                              {label}
-                            </SelectItem>
-                          )
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <Label htmlFor="pi-pix">Chave Pix</Label>
-                    <Input
-                      id="pi-pix"
-                      {...form.register("paymentInstruction.pixKey")}
-                    />
-                  </div>
-                  <div className="col-span-full flex flex-col gap-1">
-                    <Label htmlFor="pi-line">Linha digitável (boleto)</Label>
-                    <Input
-                      id="pi-line"
-                      {...form.register("paymentInstruction.digitableLine")}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <Label htmlFor="pi-bank">Banco</Label>
-                    <Input
-                      id="pi-bank"
-                      {...form.register("paymentInstruction.bankName")}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <Label htmlFor="pi-account">Agência / Conta</Label>
-                    <div className="flex gap-2">
+                    {recurrence === "none"
+                      ? "Já foi paga"
+                      : recurrence === "installment"
+                        ? "A primeira parcela já foi paga"
+                        : "A primeira ocorrência já foi paga"}
+                  </label>
+                  {paid && (
+                    <div className="flex flex-col gap-2">
+                      <Label htmlFor="expense-paid-date">
+                        Data do pagamento
+                      </Label>
                       <Input
-                        id="pi-branch"
-                        placeholder="Agência"
-                        aria-label="Agência"
-                        {...form.register("paymentInstruction.branchNumber")}
-                      />
-                      <Input
-                        id="pi-account"
-                        placeholder="Conta"
-                        {...form.register("paymentInstruction.accountNumber")}
+                        id="expense-paid-date"
+                        type="date"
+                        className="sm:w-48"
+                        value={paidDate}
+                        onChange={(event) => setPaidDate(event.target.value)}
                       />
                     </div>
-                  </div>
+                  )}
                 </div>
-                {errors.paymentInstruction?.note && (
-                  <p className="text-destructive text-sm">
-                    {errors.paymentInstruction.note.message}
-                  </p>
+
+                <button
+                  type="button"
+                  className="text-primary flex items-center gap-1 self-start text-xs underline-offset-4 hover:underline"
+                  onClick={() => setShowPayment((v) => !v)}
+                >
+                  {showPayment ? (
+                    <ChevronUp className="size-3" />
+                  ) : (
+                    <ChevronDown className="size-3" />
+                  )}
+                  Dados de pagamento (opcional)
+                </button>
+
+                {showPayment && (
+                  <fieldset className="flex flex-col gap-3 rounded-md border p-3">
+                    <legend className="px-1 text-sm font-medium">
+                      Como pagar (nunca armazene senha, CVV ou nº completo de
+                      cartão)
+                    </legend>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="flex flex-col gap-1">
+                        <Label htmlFor="pi-payee">Favorecido</Label>
+                        <Input
+                          id="pi-payee"
+                          {...form.register("paymentInstruction.payee")}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <Label>Tipo de chave Pix</Label>
+                        <Select
+                          value={pixKeyType}
+                          onValueChange={setPixKeyType}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue placeholder="Escolher" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {Object.entries(PIX_KEY_TYPE_LABELS).map(
+                              ([value, label]) => (
+                                <SelectItem key={value} value={value}>
+                                  {label}
+                                </SelectItem>
+                              )
+                            )}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <Label htmlFor="pi-pix">Chave Pix</Label>
+                        <Input
+                          id="pi-pix"
+                          {...form.register("paymentInstruction.pixKey")}
+                        />
+                      </div>
+                      <div className="col-span-full flex flex-col gap-1">
+                        <Label htmlFor="pi-line">
+                          Linha digitável (boleto)
+                        </Label>
+                        <Input
+                          id="pi-line"
+                          {...form.register("paymentInstruction.digitableLine")}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <Label htmlFor="pi-bank">Banco</Label>
+                        <Input
+                          id="pi-bank"
+                          {...form.register("paymentInstruction.bankName")}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <Label htmlFor="pi-account">Agência / Conta</Label>
+                        <div className="flex gap-2">
+                          <Input
+                            id="pi-branch"
+                            placeholder="Agência"
+                            aria-label="Agência"
+                            {...form.register(
+                              "paymentInstruction.branchNumber"
+                            )}
+                          />
+                          <Input
+                            id="pi-account"
+                            placeholder="Conta"
+                            {...form.register(
+                              "paymentInstruction.accountNumber"
+                            )}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    {errors.paymentInstruction?.note && (
+                      <p className="text-destructive text-sm">
+                        {errors.paymentInstruction.note.message}
+                      </p>
+                    )}
+                  </fieldset>
                 )}
-              </fieldset>
+              </>
             )}
           </>
         )}
-
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="expense-note">Observação (opcional)</Label>
-          <Input id="expense-note" {...form.register("note")} />
-        </div>
 
         {serverError && (
           <p role="alert" className="text-destructive text-sm">

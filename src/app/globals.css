@@ -43,6 +43,12 @@
   --chart-4: oklch(0.55 0.2 25);
   --chart-5: oklch(0.6 0.02 255);
 
+  /* Destinos da renda (barra de fluxo e regra 50/20/30). */
+  --flow-expense: oklch(0.56 0.13 250);
+  --flow-financing: oklch(0.74 0.13 80);
+  --flow-debt: oklch(0.6 0.14 40);
+  --flow-invest: oklch(0.56 0.13 155);
+
   --sidebar: oklch(0.975 0.004 250);
   --sidebar-foreground: oklch(0.22 0.03 255);
   --sidebar-primary: oklch(0.52 0.12 155);
@@ -85,6 +91,11 @@
   --chart-4: oklch(0.65 0.19 25);
   --chart-5: oklch(0.72 0.015 255);
 
+  --flow-expense: oklch(0.68 0.12 250);
+  --flow-financing: oklch(0.8 0.13 80);
+  --flow-debt: oklch(0.68 0.14 40);
+  --flow-invest: oklch(0.72 0.14 155);
+
   --sidebar: oklch(0.19 0.03 260);
   --sidebar-foreground: oklch(0.95 0.008 250);
   --sidebar-primary: oklch(0.72 0.14 155);
@@ -124,6 +135,10 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-flow-expense: var(--flow-expense);
+  --color-flow-financing: var(--flow-financing);
+  --color-flow-debt: var(--flow-debt);
+  --color-flow-invest: var(--flow-invest);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);

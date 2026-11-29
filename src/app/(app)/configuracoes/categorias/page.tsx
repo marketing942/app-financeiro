@@ -26,10 +26,9 @@ export default async function CategoriasPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Categorias</h1>
+        <h2 className="text-lg font-semibold">Categorias</h2>
         <p className="text-muted-foreground text-sm">
-          Organização em até dois níveis: categoria → subcategoria. Arquivar
-          nunca apaga lançamentos.
+          Arquivar nunca apaga lançamentos.
         </p>
       </div>
 

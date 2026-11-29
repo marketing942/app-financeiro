@@ -45,9 +45,7 @@ export default async function MembrosPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Membros e acessos
-          </h1>
+          <h2 className="text-lg font-semibold">Membros e acessos</h2>
           <p className="text-muted-foreground text-sm">
             Quem pode ver e registrar dados em “{active.name}”.
           </p>

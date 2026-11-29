@@ -128,7 +128,10 @@ export function AccountDialog({ account }: { account?: FinancialAccount }) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {ACCOUNT_TYPES.map((value) => (
+                  {ACCOUNT_TYPES.filter(
+                    (value) =>
+                      value !== "credit_card" || account?.type === value
+                  ).map((value) => (
                     <SelectItem key={value} value={value}>
                       {ACCOUNT_TYPE_LABELS[value]}
                     </SelectItem>

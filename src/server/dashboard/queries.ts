@@ -158,30 +158,6 @@ export async function listUpcomingPayments(
   }));
 }
 
-export async function getExpenseDistributionChart(
-  workspaceId: string,
-  from: string,
-  to: string
-): Promise<ChartPayload | null> {
-  const supabase = await createClient();
-  const { data } = await supabase.rpc("category_spend", {
-    p_workspace: workspaceId,
-    p_from: from,
-    p_to: to,
-  });
-  const rows = (data as Record<string, unknown>[] | null) ?? [];
-  const nonZero = rows.filter((r) => Number(r.actual_total) > 0).slice(0, 10);
-  if (nonZero.length === 0) return null;
-  return {
-    kind: "distribuicao_despesas",
-    title: "Distribuição de despesas (realizado)",
-    points: nonZero.map((r) => ({
-      label: String(r.category_name),
-      values: { realizado: String(r.actual_total) },
-    })),
-  };
-}
-
 // Linha do tempo de crescimento: patrimônio líquido × total investido.
 // Usa os snapshots mensais e acrescenta o ponto atual (ao vivo) para que o
 // gráfico reflita o presente mesmo antes do próximo snapshot do cron.

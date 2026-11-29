@@ -1,137 +1,95 @@
-"use client";
-
-import {
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  type PieLabelRenderProps,
-} from "recharts";
-
 import type { Rule502030 } from "@/server/dashboard/queries";
 import { formatBRL } from "@/lib/finance/money";
 
-type Slice = {
-  key: string;
-  label: string;
-  amount: number;
-  pct: number | null;
-  color: string;
-  status: string;
-  tone: "ok" | "warn" | "bad";
+type Tone = "ok" | "warn" | "bad";
+
+const TONE_CLASS: Record<Tone, string> = {
+  ok: "text-muted-foreground",
+  warn: "text-amber-700 dark:text-amber-500",
+  bad: "text-destructive font-medium",
 };
 
-function pctText(pct: string | null): string {
-  return pct === null ? "" : `${Number(pct).toLocaleString("pt-BR")}%`;
-}
-
-// Rosca com as porcentagens sobre a fatia e legenda com o aviso de cada faixa.
+// Um medidor por faixa, com a marca do limite. Os status vêm do banco.
 // Regra do 100%: exatamente no limite = atingido; só acima = ultrapassado.
 export function Rule502030({ rule }: { rule: Rule502030 }) {
-  const slices: Slice[] = [
+  const rows = [
     {
-      key: "expenses",
       label: "Despesas",
-      amount: Number(rule.expenses),
-      pct: rule.pctExpenses === null ? null : Number(rule.pctExpenses),
-      color: "#0ea5e9",
+      target: 50,
+      amount: rule.expenses,
+      pct: rule.pctExpenses,
+      color: "bg-flow-expense",
       status:
         rule.expensesStatus === "above"
-          ? "ultrapassou 50%"
+          ? "Ultrapassou o limite de 50%"
           : Number(rule.pctExpenses) === 50
-            ? "limite de 50% atingido"
-            : "dentro do limite de 50%",
-      tone: rule.expensesStatus === "above" ? "bad" : "ok",
+            ? "Limite de 50% atingido"
+            : "Dentro do limite de 50%",
+      tone: (rule.expensesStatus === "above" ? "bad" : "ok") as Tone,
     },
     {
-      key: "financing",
       label: "Financiamentos e dívidas",
-      amount: Number(rule.financing),
-      pct: rule.pctFinancing === null ? null : Number(rule.pctFinancing),
-      color: "#f59e0b",
+      target: 20,
+      amount: rule.financing,
+      pct: rule.pctFinancing,
+      color: "bg-flow-financing",
       status:
         rule.financingStatus === "above"
-          ? "ultrapassou 20%"
+          ? "Ultrapassou o limite de 20%"
           : Number(rule.pctFinancing) === 20
-            ? "limite de 20% atingido"
-            : "dentro do limite de 20%",
-      tone: rule.financingStatus === "above" ? "bad" : "ok",
+            ? "Limite de 20% atingido"
+            : "Dentro do limite de 20%",
+      tone: (rule.financingStatus === "above" ? "bad" : "ok") as Tone,
     },
     {
-      key: "investments",
       label: "Aportes e investimentos",
-      amount: Number(rule.investments),
-      pct: rule.pctInvestments === null ? null : Number(rule.pctInvestments),
-      color: "#10b981",
+      target: 30,
+      amount: rule.investments,
+      pct: rule.pctInvestments,
+      color: "bg-flow-invest",
       status:
         rule.investmentsStatus === "at_or_above_minimum"
-          ? "mínimo de 30% cumprido"
-          : "abaixo do mínimo de 30%",
-      tone:
-        rule.investmentsStatus === "at_or_above_minimum" ? "ok" : "warn",
+          ? "Mínimo de 30% cumprido"
+          : "Abaixo do mínimo de 30%",
+      tone: (rule.investmentsStatus === "at_or_above_minimum"
+        ? "ok"
+        : "warn") as Tone,
     },
   ];
 
-  const arc = slices.filter((s) => s.amount > 0);
-  const hasArc = arc.length > 0;
-  const renderLabel = (props: PieLabelRenderProps) => {
-    const i = typeof props.index === "number" ? props.index : -1;
-    const s = arc[i];
-    return s && s.pct != null ? `${s.pct}%` : "";
-  };
-  const toneClass: Record<Slice["tone"], string> = {
-    ok: "text-muted-foreground",
-    warn: "text-amber-600 dark:text-amber-500",
-    bad: "text-destructive",
-  };
-
   return (
-    <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-center">
-      {hasArc && (
-        <div className="h-40 w-40 shrink-0">
-          <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
-              <Pie
-                data={arc}
-                dataKey="amount"
-                nameKey="label"
-                innerRadius="58%"
-                outerRadius="90%"
-                startAngle={90}
-                endAngle={-270}
-                labelLine={false}
-                label={renderLabel}
-                stroke="none"
-              >
-                {arc.map((s) => (
-                  <Cell key={s.key} fill={s.color} />
-                ))}
-              </Pie>
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-
-      <ul className="flex w-full flex-col gap-2 text-sm">
-        {slices.map((s) => (
-          <li key={s.key} className="flex items-start gap-2">
-            <span
-              className="mt-1 size-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: s.color }}
-              aria-hidden="true"
-            />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="flex flex-wrap items-baseline justify-between gap-x-2">
-                <span className="font-medium">{s.label}</span>
-                <span className="tabular-nums">{pctText(s.pct?.toString() ?? null)}</span>
+    <ul className="flex flex-col gap-5">
+      {rows.map((row) => {
+        const pct = Number(row.pct ?? 0);
+        return (
+          <li key={row.label} className="flex flex-col gap-1.5">
+            <div className="flex items-baseline justify-between gap-2 text-sm">
+              <span className="font-medium">{row.label}</span>
+              <span className="text-base font-semibold">
+                {pct.toLocaleString("pt-BR")}%
               </span>
-              <span className={`text-xs ${toneClass[s.tone]}`}>
-                {s.status} · {formatBRL(s.amount.toFixed(2))}
+            </div>
+            <div className="relative" aria-hidden="true">
+              <div className="bg-muted h-2.5 overflow-hidden rounded-full">
+                <div
+                  className={`${row.color} h-full`}
+                  style={{ width: `${Math.min(100, pct)}%` }}
+                />
+              </div>
+              <span
+                className="bg-foreground absolute -top-1 h-4.5 w-0.5 rounded-full"
+                style={{ left: `${row.target}%` }}
+              />
+            </div>
+            <div className="flex flex-wrap justify-between gap-x-2 text-xs">
+              <span className={TONE_CLASS[row.tone]}>{row.status}</span>
+              <span className="text-muted-foreground tabular-nums">
+                {formatBRL(row.amount)}
               </span>
-            </span>
+            </div>
           </li>
-        ))}
-      </ul>
-    </div>
+        );
+      })}
+    </ul>
   );
 }

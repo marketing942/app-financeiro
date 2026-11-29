@@ -28,9 +28,12 @@ import {
   setNoDemand,
 } from "@/server/transactions/actions";
 import type { TransactionRow } from "@/server/transactions/queries";
-import { parseMoneyInput } from "@/lib/finance/money";
+import {
+  decimalToCents,
+  formatCentsBRL,
+  parseMoneyInput,
+} from "@/lib/finance/money";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -64,6 +67,7 @@ export function TransactionActions({
   expenseCategories,
   incomeCategories,
   accounts,
+  compact = false,
 }: {
   row: TransactionRow;
   kind: Kind;
@@ -71,15 +75,15 @@ export function TransactionActions({
   expenseCategories?: CategoryOption[];
   incomeCategories?: Option[];
   accounts?: Option[];
+  // No celular, Pagar vira só o ícone para a linha caber em pouca altura.
+  compact?: boolean;
 }) {
   const [realizeOpen, setRealizeOpen] = useState(false);
   const [postponeOpen, setPostponeOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [amount, setAmount] = useState(
-    (row.plannedAmount ?? "0").replace(".", ",")
-  );
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [amount, setAmount] = useState("");
+  const [date, setDate] = useState("");
   const [partial, setPartial] = useState(false);
   const [newDueDate, setNewDueDate] = useState(row.dueDate ?? "");
   const [isPending, startTransition] = useTransition();
@@ -111,6 +115,23 @@ export function TransactionActions({
         close?.();
       }
     });
+  }
+
+  const plannedCents = decimalToCents(row.plannedAmount ?? "0");
+  const paidCents = decimalToCents(row.actualAmount ?? "0");
+  const parsedAmount = parseMoneyInput(amount);
+  const totalCents = parsedAmount
+    ? paidCents + decimalToCents(parsedAmount)
+    : null;
+  const doneWord = kind === "income" ? "recebido" : "pago";
+
+  // Sempre reabre com o que falta pagar e a data de hoje.
+  function openRealize() {
+    const remaining = plannedCents > paidCents ? plannedCents - paidCents : 0n;
+    setAmount(formatCentsBRL(remaining).replace("R$ ", ""));
+    setDate(new Date().toLocaleDateString("en-CA"));
+    setPartial(false);
+    setRealizeOpen(true);
   }
 
   function submitRealize() {
@@ -167,11 +188,18 @@ export function TransactionActions({
           <Button
             size="sm"
             variant="outline"
-            onClick={() => setRealizeOpen(true)}
+            onClick={openRealize}
+            className={compact ? "max-sm:size-9 max-sm:px-0" : undefined}
           >
             <CheckCircle2 />
-            {realizeVerb}
+            <span className={compact ? "max-sm:sr-only" : undefined}>
+              {realizeVerb}
+            </span>
           </Button>
+        )}
+        {/* Mantém os valores alinhados nas linhas sem botão de pagar. */}
+        {compact && !isOpenStatus && (
+          <span className="size-9 sm:hidden" aria-hidden="true" />
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -300,13 +328,18 @@ export function TransactionActions({
               {realizeVerb} “{row.description}”
             </DialogTitle>
             <DialogDescription>
-              O valor planejado é preservado; você registra o que realmente{" "}
-              {kind === "income" ? "entrou" : "saiu"}.
+              Previsto: {formatCentsBRL(plannedCents)}
+              {paidCents > 0n &&
+                `. Já ${doneWord}: ${formatCentsBRL(paidCents)}`}
+              .
             </DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-2">
-              <Label htmlFor={`amount-${row.id}`}>Valor (R$)</Label>
+              <Label htmlFor={`amount-${row.id}`}>
+                Valor deste {kind === "income" ? "recebimento" : "pagamento"}{" "}
+                (R$)
+              </Label>
               <Input
                 id={`amount-${row.id}`}
                 inputMode="decimal"
@@ -324,15 +357,54 @@ export function TransactionActions({
               />
             </div>
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox
-              checked={partial}
-              onCheckedChange={(checked) => setPartial(checked === true)}
-            />
-            {kind === "income"
-              ? "Recebimento parcial (soma ao já recebido)"
-              : "Pagamento parcial (soma ao já pago)"}
-          </label>
+          <fieldset className="flex flex-col gap-2 text-sm">
+            <legend className="mb-2 font-medium">
+              Depois deste {kind === "income" ? "recebimento" : "pagamento"}
+            </legend>
+            {[
+              {
+                value: false,
+                title:
+                  kind === "income"
+                    ? "Encerrar como recebida"
+                    : "Quitar a despesa",
+                hint: "Não falta mais nada, mesmo que o total fique abaixo do previsto.",
+              },
+              {
+                value: true,
+                title: "Manter em aberto",
+                hint: `É um valor parcial; ainda há o que ${kind === "income" ? "receber" : "pagar"}.`,
+              },
+            ].map((option) => (
+              <label
+                key={option.title}
+                className="has-checked:border-primary has-checked:bg-accent/50 flex cursor-pointer items-start gap-2 rounded-md border p-3"
+              >
+                <input
+                  type="radio"
+                  name={`settle-${row.id}`}
+                  className="accent-primary mt-1"
+                  checked={partial === option.value}
+                  onChange={() => setPartial(option.value)}
+                />
+                <span className="flex flex-col">
+                  <span className="font-medium">{option.title}</span>
+                  <span className="text-muted-foreground text-xs">
+                    {option.hint}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          {totalCents !== null && (
+            <p className="text-muted-foreground text-sm" aria-live="polite">
+              Total {doneWord} ficará em{" "}
+              <span className="text-foreground font-medium tabular-nums">
+                {formatCentsBRL(totalCents)}
+              </span>
+              .
+            </p>
+          )}
           <DialogFooter>
             <Button variant="secondary" onClick={() => setRealizeOpen(false)}>
               Cancelar
@@ -420,7 +492,9 @@ export function TransactionActions({
                 onClick={() =>
                   run(
                     () =>
-                      deleteTransactionSeriesFromHere({ transactionId: row.id }),
+                      deleteTransactionSeriesFromHere({
+                        transactionId: row.id,
+                      }),
                     "Recorrência encerrada: este e os próximos em aberto foram excluídos.",
                     () => setDeleteOpen(false)
                   )
