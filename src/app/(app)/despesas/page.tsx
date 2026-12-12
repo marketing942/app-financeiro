@@ -199,6 +199,7 @@ export default async function DespesasPage({
                   row={row}
                   categories={categoryOptions}
                   accounts={accountOptions}
+                  cards={cards.filter((c) => !c.archivedAt)}
                 />
               ))}
             </ul>

@@ -226,6 +226,10 @@ usa duas escritas (se a segunda falhar, basta quitar de novo com valor 0).
 - Cartão com conta de saída padrão (usa a coluna `payment_methods.account_id`
   da migração 0003, sem migração nova): escolher o cartão na despesa preenche
   a conta.
+- "Editar despesa inteira" (menu ⋮ de parcelas/recorrentes): refaz a série
+  com novos dados, substituindo a antiga. Só vale para séries sem pagamento
+  (reabrir as pagas antes). Migração 0024 (`remove_series_for_rebuild`),
+  precisa ser aplicada no Supabase de produção antes do deploy.
 
 Pendências reais: editar uma despesa não troca o cartão; não há visão de
 fatura nem "pagar fatura" de uma vez; fluxo logado não testado.

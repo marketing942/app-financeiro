@@ -7,7 +7,12 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { ChevronDown, ChevronUp, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 
-import { createExpense, updateExpense } from "@/server/transactions/actions";
+import {
+  createExpense,
+  rebuildExpenseSeries,
+  updateExpense,
+  type SeriesDraft,
+} from "@/server/transactions/actions";
 import {
   createExpenseSchema,
   type CreateExpenseInput,
@@ -61,6 +66,7 @@ export function ExpenseDialog({
   accounts,
   cards = [],
   transaction,
+  rebuild,
   open: openProp,
   onOpenChange,
   trigger,
@@ -71,27 +77,33 @@ export function ExpenseDialog({
   cards?: CreditCard[];
   // Presença de `transaction` = modo edição (diálogo controlado pelo pai).
   transaction?: TransactionRow;
+  // Refazer a série inteira a partir de uma ocorrência (diálogo controlado).
+  rebuild?: { transactionId: string; draft: SeriesDraft };
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   trigger?: ReactNode;
 }) {
   const isEdit = !!transaction;
+  const draft = rebuild?.draft;
+  const isRebuild = !!rebuild;
   const [internalOpen, setInternalOpen] = useState(false);
   const open = openProp ?? internalOpen;
   const setOpen = onOpenChange ?? setInternalOpen;
 
   const [categoryId, setCategoryId] = useState<string>(
-    transaction?.categoryId ?? ""
+    transaction?.categoryId ?? draft?.categoryId ?? ""
   );
   const [accountId, setAccountId] = useState<string>(
-    transaction?.accountId ?? ""
+    transaction?.accountId ?? draft?.accountId ?? ""
   );
-  const [recurrence, setRecurrence] = useState<RecurrenceOption>("none");
+  const [recurrence, setRecurrence] = useState<RecurrenceOption>(
+    (draft?.recurrence as RecurrenceOption | undefined) ?? "none"
+  );
   const [showPayment, setShowPayment] = useState(false);
   const [paid, setPaid] = useState(false);
   const [paidDate, setPaidDate] = useState(today);
-  const [method, setMethod] = useState<string>("");
-  const [cardId, setCardId] = useState<string>("");
+  const [method, setMethod] = useState<string>(draft?.cardId ? "credit" : "");
+  const [cardId, setCardId] = useState<string>(draft?.cardId ?? "");
   const [pixKeyType, setPixKeyType] = useState<string>("");
   const [serverError, setServerError] = useState<string>();
   const [isPending, startTransition] = useTransition();
@@ -99,12 +111,15 @@ export function ExpenseDialog({
   const form = useForm<CreateExpenseInput>({
     resolver: zodResolver(createExpenseSchema),
     defaultValues: {
-      description: transaction?.description ?? "",
-      categoryId: transaction?.categoryId ?? "",
-      accountId: transaction?.accountId ?? "",
-      plannedAmount: toInputMoney(transaction?.plannedAmount),
-      dueDate: transaction?.dueDate ?? today(),
+      description: transaction?.description ?? draft?.description ?? "",
+      categoryId: transaction?.categoryId ?? draft?.categoryId ?? "",
+      accountId: transaction?.accountId ?? draft?.accountId ?? "",
+      plannedAmount: toInputMoney(
+        transaction?.plannedAmount ?? draft?.plannedAmount
+      ),
+      dueDate: transaction?.dueDate ?? draft?.dueDate ?? today(),
       recurrence: "none",
+      installmentCount: draft?.installmentCount ?? undefined,
       paymentInstruction: {},
     },
   });
@@ -147,45 +162,56 @@ export function ExpenseDialog({
       return;
     }
     startTransition(async () => {
-      const result = isEdit
-        ? await updateExpense({
-            transactionId: transaction!.id,
-            description: values.description,
-            categoryId,
-            accountId,
-            plannedAmount: values.plannedAmount,
-            dueDate: values.dueDate,
-          })
-        : await createExpense({
+      const result = isRebuild
+        ? await rebuildExpenseSeries({
             ...values,
+            transactionId: rebuild!.transactionId,
             categoryId,
             accountId,
             recurrence,
             cardId: card?.id ?? "",
-            paid,
-            paidDate: paid ? paidDate : "",
-            paymentInstruction: card
-              ? undefined
-              : showPayment || method
-                ? {
-                    ...values.paymentInstruction,
-                    method: method || undefined,
-                    pixKeyType: pixKeyType || undefined,
-                  }
-                : undefined,
-          });
+          })
+        : isEdit
+          ? await updateExpense({
+              transactionId: transaction!.id,
+              description: values.description,
+              categoryId,
+              accountId,
+              plannedAmount: values.plannedAmount,
+              dueDate: values.dueDate,
+            })
+          : await createExpense({
+              ...values,
+              categoryId,
+              accountId,
+              recurrence,
+              cardId: card?.id ?? "",
+              paid,
+              paidDate: paid ? paidDate : "",
+              paymentInstruction: card
+                ? undefined
+                : showPayment || method
+                  ? {
+                      ...values.paymentInstruction,
+                      method: method || undefined,
+                      pixKeyType: pixKeyType || undefined,
+                    }
+                  : undefined,
+            });
       if ("error" in result) {
         setServerError(result.error);
       } else {
         toast.success(
-          isEdit
-            ? "Despesa atualizada."
-            : paid
-              ? "Despesa registrada como paga."
-              : "Despesa registrada."
+          isRebuild
+            ? "Despesa refeita."
+            : isEdit
+              ? "Despesa atualizada."
+              : paid
+                ? "Despesa registrada como paga."
+                : "Despesa registrada."
         );
         setOpen(false);
-        if (!isEdit) {
+        if (!isEdit && !isRebuild) {
           form.reset();
           setCategoryId("");
           setAccountId("");
@@ -206,11 +232,19 @@ export function ExpenseDialog({
   const body = (
     <DialogContent className="max-h-[90svh] overflow-y-auto">
       <DialogHeader>
-        <DialogTitle>{isEdit ? "Editar despesa" : "Nova despesa"}</DialogTitle>
+        <DialogTitle>
+          {isRebuild
+            ? "Editar despesa inteira"
+            : isEdit
+              ? "Editar despesa"
+              : "Nova despesa"}
+        </DialogTitle>
         <DialogDescription>
-          {isEdit
-            ? "Ajuste os dados previstos. O valor já realizado, se houver, é preservado."
-            : "Única, recorrente ou parcelada. Dados de pagamento (Pix, boleto, banco) são opcionais e ficam mascarados na listagem."}
+          {isRebuild
+            ? "Refaz toda a programação (todas as parcelas ou meses ainda em aberto) com os dados abaixo. A série antiga é substituída."
+            : isEdit
+              ? "Ajuste os dados previstos. O valor já realizado, se houver, é preservado."
+              : "Única, recorrente ou parcelada. Dados de pagamento (Pix, boleto, banco) são opcionais e ficam mascarados na listagem."}
         </DialogDescription>
       </DialogHeader>
       <form
@@ -436,7 +470,7 @@ export function ExpenseDialog({
               </p>
             )}
 
-            {!isCard && (
+            {!isCard && !isRebuild && (
               <>
                 <div className="bg-muted/50 flex flex-col gap-3 rounded-md border p-3">
                   <label className="flex items-center gap-2 text-sm font-medium">
@@ -577,7 +611,11 @@ export function ExpenseDialog({
 
         <Button type="submit" disabled={isPending}>
           {isPending && <Loader2 className="size-4 animate-spin" />}
-          {isEdit ? "Salvar alterações" : "Registrar despesa"}
+          {isRebuild
+            ? "Refazer despesa"
+            : isEdit
+              ? "Salvar alterações"
+              : "Registrar despesa"}
         </Button>
       </form>
     </DialogContent>
@@ -585,7 +623,7 @@ export function ExpenseDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      {!isEdit && (
+      {!isEdit && !isRebuild && (
         <DialogTrigger asChild>
           {trigger ?? (
             <Button>

@@ -6,6 +6,7 @@ import {
 } from "@/lib/finance/labels";
 import type { TransactionRow } from "@/server/transactions/queries";
 import { Badge } from "@/components/ui/badge";
+import type { CreditCard } from "@/server/cards/queries";
 import { TransactionActions } from "@/components/transactions/transaction-actions";
 import type { CategoryOption, Option } from "./expense-dialog";
 
@@ -15,10 +16,12 @@ export function ExpenseRow({
   row,
   categories,
   accounts,
+  cards,
 }: {
   row: TransactionRow;
   categories: CategoryOption[];
   accounts: Option[];
+  cards: CreditCard[];
 }) {
   const hasPayment = row.actualAmount !== null;
   const differs =
@@ -75,6 +78,7 @@ export function ExpenseRow({
         kind="expense"
         expenseCategories={categories}
         accounts={accounts}
+        cards={cards}
         compact
       />
     </li>

@@ -129,6 +129,13 @@ async function realizeFirstOccurrence(
   return true;
 }
 
+type MemberContext = NonNullable<
+  Awaited<ReturnType<typeof requireMemberContext>>
+>;
+type ExpenseData = ReturnType<typeof createExpenseSchema.parse>;
+type Inserted =
+  { error: string } | { ok: true; seriesId?: string; transactionId?: string };
+
 export async function createExpense(input: unknown): Promise<ActionResult> {
   const parsed = createExpenseSchema.safeParse(input);
   if (!parsed.success) {
@@ -140,8 +147,19 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
   const ctx = await requireMemberContext();
   if (!ctx) return { error: GENERIC_ERROR };
 
-  const d = parsed.data;
+  const result = await insertExpense(ctx, parsed.data);
+  revalidateAll();
+  if ("error" in result) return { error: result.error };
+  return { success: true };
+}
 
+// Cria a despesa (única, recorrente ou parcelada). `reuseInstructionId`
+// mantém a instrução de pagamento de uma série refeita.
+async function insertExpense(
+  ctx: MemberContext,
+  d: ExpenseData,
+  reuseInstructionId?: string | null
+): Promise<Inserted> {
   // Cartão: o vencimento vem do cadastro lido no servidor, não do cliente.
   let dueDate = d.dueDate;
   if (d.cardId) {
@@ -160,10 +178,12 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
   }
 
   // Instrução de pagamento opcional (criada antes, vinculada depois).
-  let paymentInstructionId: string | null = null;
+  let paymentInstructionId: string | null = reuseInstructionId ?? null;
   const pi = d.paymentInstruction;
   const hasInstruction =
-    pi && Object.values(pi).some((value) => value && value !== "");
+    !reuseInstructionId &&
+    pi &&
+    Object.values(pi).some((value) => value && value !== "");
   if (hasInstruction) {
     const { data: instruction, error } = await ctx.supabase
       .from("payment_instructions")
@@ -200,6 +220,8 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
   };
 
   const paidDate = d.paidDate || dueDate;
+  let createdTransactionId: string | undefined;
+  let createdSeriesId: string | undefined;
 
   if (d.recurrence === "none") {
     const { data, error } = await ctx.supabase
@@ -221,6 +243,7 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
       .select("id")
       .single();
     if (error || !data) return { error: GENERIC_ERROR };
+    createdTransactionId = data.id;
 
     await ctx.supabase.from("audit_logs").insert({
       workspace_id: ctx.workspace.id,
@@ -243,6 +266,7 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
       d.plannedAmount
     );
     if (result.error) return { error: result.error };
+    createdSeriesId = result.seriesId;
 
     await ctx.supabase.from("audit_logs").insert({
       workspace_id: ctx.workspace.id,
@@ -267,7 +291,6 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
     if (d.paid && result.seriesId) {
       const paid = await realizeFirstOccurrence(ctx, result.seriesId, paidDate);
       if (!paid) {
-        revalidateAll();
         return {
           error:
             "A despesa foi criada, mas não foi possível marcá-la como paga. Use o botão Pagar na lista.",
@@ -275,6 +298,193 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
       }
     }
   }
+
+  return {
+    ok: true,
+    seriesId: createdSeriesId,
+    transactionId: createdTransactionId,
+  };
+}
+
+export type SeriesDraft = {
+  description: string;
+  categoryId: string;
+  accountId: string;
+  plannedAmount: string;
+  dueDate: string;
+  recurrence: string;
+  installmentCount: number | null;
+  cardId: string;
+};
+
+// Dados da série de uma ocorrência, para refazê-la. Só séries sem nenhum
+// pagamento podem ser refeitas (senão o histórico seria duplicado).
+export async function getExpenseSeriesDraft(
+  input: unknown
+): Promise<{ error: string } | { success: true; draft: SeriesDraft }> {
+  const parsed = transactionIdSchema.safeParse(input);
+  if (!parsed.success) return { error: GENERIC_ERROR };
+  const ctx = await requireMemberContext();
+  if (!ctx) return { error: GENERIC_ERROR };
+
+  const { data: tx } = await ctx.supabase
+    .from("transactions")
+    .select("series_id")
+    .eq("id", parsed.data.transactionId)
+    .eq("workspace_id", ctx.workspace.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (!tx?.series_id) return { error: GENERIC_ERROR };
+
+  const loaded = await loadSeries(ctx, tx.series_id);
+  if (!loaded.series) return { error: loaded.error ?? GENERIC_ERROR };
+  const { series, first } = loaded;
+
+  const cardId = series.payment_method_id ?? "";
+  const dueDate =
+    cardId && first.purchase_date ? first.purchase_date : series.first_due_date;
+  const isInstallment = series.kind === "installment";
+
+  return {
+    success: true,
+    draft: {
+      description: series.description,
+      categoryId: series.category_id ?? "",
+      accountId: series.account_id ?? "",
+      plannedAmount: (isInstallment
+        ? series.total_amount
+        : series.planned_amount) as string,
+      dueDate,
+      recurrence: isInstallment ? "installment" : series.frequency,
+      installmentCount: isInstallment ? series.installment_count : null,
+      cardId,
+    },
+  };
+}
+
+function deleteSeriesError(message: string): string {
+  if (message.includes("not_authorized")) {
+    return "Você não tem permissão para refazer esta despesa.";
+  }
+  if (message.includes("series_has_payments")) {
+    return "Esta série já tem pagamentos. Reabra as parcelas pagas para refazê-la inteira.";
+  }
+  return GENERIC_ERROR;
+}
+
+async function loadSeries(ctx: MemberContext, seriesId: string) {
+  const { data: series } = await ctx.supabase
+    .from("transaction_series")
+    .select(
+      "id, kind, frequency, description, category_id, account_id, planned_amount, total_amount, installment_count, first_due_date, payment_method_id, payment_instruction_id"
+    )
+    .eq("id", seriesId)
+    .eq("workspace_id", ctx.workspace.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (!series) return { error: GENERIC_ERROR };
+
+  const { data: rows } = await ctx.supabase
+    .from("transactions")
+    .select("id, status, purchase_date, due_date")
+    .eq("series_id", seriesId)
+    .eq("workspace_id", ctx.workspace.id)
+    .is("deleted_at", null)
+    .order("due_date", { ascending: true });
+  if (!rows || rows.length === 0) return { error: GENERIC_ERROR };
+
+  if (
+    rows.some(
+      (r) => r.status === "realized" || r.status === "partially_realized"
+    )
+  ) {
+    return {
+      error:
+        "Esta série já tem pagamentos. Reabra as parcelas pagas (menu ⋮ → Reabrir) para refazê-la inteira.",
+    };
+  }
+  return { series, first: rows[0], rows };
+}
+
+// Refaz a série inteira: cria a nova programação e remove a antiga (exclusão
+// lógica). Se a remoção falhar, a nova é desfeita para não duplicar.
+export async function rebuildExpenseSeries(
+  input: unknown
+): Promise<ActionResult> {
+  const raw = (input ?? {}) as { transactionId?: string };
+  const idParsed = transactionIdSchema.safeParse({
+    transactionId: raw.transactionId,
+  });
+  const parsed = createExpenseSchema.safeParse({
+    ...(input as object),
+    paid: false,
+    paidDate: "",
+  });
+  if (!idParsed.success || !parsed.success) {
+    return {
+      error:
+        (!parsed.success && parsed.error.issues[0]?.message) ||
+        "Dados inválidos. Revise os campos.",
+    };
+  }
+  const ctx = await requireMemberContext();
+  if (!ctx) return { error: GENERIC_ERROR };
+
+  const { data: tx } = await ctx.supabase
+    .from("transactions")
+    .select("series_id")
+    .eq("id", idParsed.data.transactionId)
+    .eq("workspace_id", ctx.workspace.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (!tx?.series_id) return { error: GENERIC_ERROR };
+
+  const loaded = await loadSeries(ctx, tx.series_id);
+  if (!loaded.series) return { error: loaded.error ?? GENERIC_ERROR };
+  const { series } = loaded;
+
+  // Confere permissão e pagamentos antes de criar qualquer coisa.
+  const { error: checkError } = await ctx.supabase.rpc(
+    "remove_series_for_rebuild",
+    {
+      p_series_id: series.id,
+      p_dry_run: true,
+    }
+  );
+  if (checkError) return { error: deleteSeriesError(checkError.message) };
+
+  const created = await insertExpense(
+    ctx,
+    parsed.data,
+    series.payment_instruction_id
+  );
+  if ("error" in created) {
+    revalidateAll();
+    return { error: created.error };
+  }
+
+  const { error: deleteError } = await ctx.supabase.rpc(
+    "remove_series_for_rebuild",
+    {
+      p_series_id: series.id,
+    }
+  );
+  if (deleteError) {
+    revalidateAll();
+    return {
+      error:
+        "A nova programação foi criada, mas a antiga não pôde ser removida. Exclua a antiga manualmente para não duplicar.",
+    };
+  }
+
+  await ctx.supabase.from("audit_logs").insert({
+    workspace_id: ctx.workspace.id,
+    user_id: ctx.user.id,
+    action: "series.rebuilt",
+    entity_type: "transaction_series",
+    entity_id: series.id,
+    summary: `Série "${series.description}" refeita`,
+  });
 
   revalidateAll();
   return { success: true };

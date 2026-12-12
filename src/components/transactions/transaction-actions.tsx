@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Copy,
+  Layers,
   CreditCard,
   Loader2,
   MoreVertical,
@@ -22,6 +23,8 @@ import {
   deleteTransaction,
   deleteTransactionSeriesFromHere,
   duplicateTransaction,
+  getExpenseSeriesDraft,
+  type SeriesDraft,
   markRealized,
   postponeTransaction,
   reactivateTransaction,
@@ -58,6 +61,7 @@ import {
   type CategoryOption,
   type Option,
 } from "@/app/(app)/despesas/expense-dialog";
+import type { CreditCard as CardOption } from "@/server/cards/queries";
 import { IncomeDialog } from "@/app/(app)/receitas/income-dialog";
 import { ContributionEditDialog } from "@/app/(app)/investimentos/contribution-edit-dialog";
 
@@ -69,6 +73,7 @@ export function TransactionActions({
   expenseCategories,
   incomeCategories,
   accounts,
+  cards = [],
   compact = false,
 }: {
   row: TransactionRow;
@@ -77,6 +82,7 @@ export function TransactionActions({
   expenseCategories?: CategoryOption[];
   incomeCategories?: Option[];
   accounts?: Option[];
+  cards?: CardOption[];
   // No celular, Pagar vira só o ícone para a linha caber em pouca altura.
   compact?: boolean;
 }) {
@@ -85,6 +91,8 @@ export function TransactionActions({
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
+  const [rebuildDraft, setRebuildDraft] = useState<SeriesDraft | null>(null);
+  const [rebuildOpen, setRebuildOpen] = useState(false);
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState("");
   const [partial, setPartial] = useState(false);
@@ -105,6 +113,18 @@ export function TransactionActions({
     ((kind === "expense" && !!expenseCategories && !!accounts) ||
       (kind === "income" && !!incomeCategories && !!accounts) ||
       (kind === "investment" && !!accounts));
+
+  function openRebuild() {
+    startTransition(async () => {
+      const result = await getExpenseSeriesDraft({ transactionId: row.id });
+      if ("error" in result) {
+        toast.error(result.error);
+        return;
+      }
+      setRebuildDraft(result.draft);
+      setRebuildOpen(true);
+    });
+  }
 
   function run(
     action: () => Promise<{ error: string } | { success: true }>,
@@ -223,6 +243,15 @@ export function TransactionActions({
                 Editar
               </DropdownMenuItem>
             )}
+            {kind === "expense" &&
+              row.seriesId &&
+              !!expenseCategories &&
+              !!accounts && (
+                <DropdownMenuItem onSelect={openRebuild}>
+                  <Layers />
+                  Editar despesa inteira
+                </DropdownMenuItem>
+              )}
             {isOpenStatus && (
               <DropdownMenuItem onSelect={() => setPostponeOpen(true)}>
                 <CalendarClock />
@@ -331,6 +360,19 @@ export function TransactionActions({
         />
       )}
 
+      {/* Refazer a série inteira (parcelas ou recorrência) */}
+      {rebuildDraft && expenseCategories && accounts && (
+        <ExpenseDialog
+          key={`${row.id}-${rebuildDraft.description}`}
+          categories={expenseCategories}
+          accounts={accounts}
+          cards={cards}
+          rebuild={{ transactionId: row.id, draft: rebuildDraft }}
+          open={rebuildOpen}
+          onOpenChange={setRebuildOpen}
+        />
+      )}
+
       {/* Reabrir: desfaz uma baixa feita por engano */}
       <Dialog open={reopenOpen} onOpenChange={setReopenOpen}>
         <DialogContent>
@@ -339,8 +381,8 @@ export function TransactionActions({
             <DialogDescription>
               O lançamento volta para em aberto e o valor {doneWord} (
               {formatCentsBRL(paidCents)}) é removido dos totais. O valor
-              planejado continua o mesmo e você poderá registrar o pagamento
-              de novo.
+              planejado continua o mesmo e você poderá registrar o pagamento de
+              novo.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
