@@ -23,6 +23,7 @@ import { MonthNav } from "@/components/month-nav";
 import { ExpenseDialog } from "./expense-dialog";
 import { ExpenseRow } from "./expense-row";
 import { ExpenseSearch } from "./expense-search";
+import { PayInvoice } from "./pay-invoice";
 
 export const metadata: Metadata = { title: "Despesas" };
 
@@ -91,6 +92,36 @@ export default async function DespesasPage({
     .filter((a) => !a.archivedAt)
     .map((a) => ({ id: a.id, name: a.name }));
 
+  // Faturas do mês: despesas de cartão agrupadas por cartão (sem filtro de busca).
+  const invoices = new Map<
+    string,
+    {
+      name: string;
+      color: string | null;
+      openRows: TransactionRow[];
+      total: number;
+    }
+  >();
+  for (const row of allExpenses) {
+    if (!row.cardId) continue;
+    if (row.status === "no_demand" || row.status === "canceled") continue;
+    const entry = invoices.get(row.cardId) ?? {
+      name: row.cardName ?? "Cartão",
+      color: row.cardColor,
+      openRows: [],
+      total: 0,
+    };
+    entry.total += 1;
+    if (
+      ["planned", "pending", "overdue", "partially_realized"].includes(
+        row.status
+      )
+    ) {
+      entry.openRows.push(row);
+    }
+    invoices.set(row.cardId, entry);
+  }
+
   const totals = cashflow["consumer_expense"] ?? { planned: "0", actual: "0" };
 
   // Categoria → lançamentos (hierarquia visual da especificação).
@@ -142,6 +173,54 @@ export default async function DespesasPage({
           </div>
         ))}
       </dl>
+
+      {invoices.size > 0 && (
+        <section
+          aria-label="Faturas do mês"
+          className="bg-card divide-y rounded-lg border"
+        >
+          {[...invoices.entries()].map(([cardId, inv]) => {
+            const remaining = inv.openRows.reduce(
+              (acc, r) =>
+                acc +
+                decimalToCents(r.plannedAmount ?? "0") -
+                decimalToCents(r.actualAmount ?? "0"),
+              0n
+            );
+            return (
+              <div
+                key={cardId}
+                className="flex items-center gap-3 px-3 py-2 text-sm"
+              >
+                <span
+                  className="size-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: inv.color ?? "#64748b" }}
+                  aria-hidden="true"
+                />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-medium">
+                    Fatura {inv.name}
+                  </span>
+                  <span className="text-muted-foreground text-xs">
+                    {inv.openRows.length === 0
+                      ? `Paga · ${inv.total} despesas`
+                      : `${inv.openRows.length} em aberto · ${formatCentsBRL(remaining)}`}
+                  </span>
+                </div>
+                {inv.openRows.length > 0 && (
+                  <PayInvoice
+                    cardId={cardId}
+                    cardName={inv.name}
+                    month={month}
+                    count={inv.openRows.length}
+                    totalLabel={formatCentsBRL(remaining)}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )}
 
       <ExpenseSearch initial={query} />
 

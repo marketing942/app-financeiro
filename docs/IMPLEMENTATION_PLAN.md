@@ -230,7 +230,10 @@ usa duas escritas (se a segunda falhar, basta quitar de novo com valor 0).
   com novos dados, substituindo a antiga. Só vale para séries sem pagamento
   (reabrir as pagas antes). Migração 0024 (`remove_series_for_rebuild`),
   precisa ser aplicada no Supabase de produção antes do deploy.
+- "Pagar fatura" em Despesas: quita de uma vez as despesas em aberto de um
+  cartão no mês (parciais entram pelo restante). Sem migração; o desfazer é
+  Reabrir em cada despesa.
 
-Pendências reais: editar uma despesa não troca o cartão; não há visão de
-fatura nem "pagar fatura" de uma vez; fluxo logado não testado.
+Pendências reais: editar uma despesa não troca o cartão; não há tela de
+fatura detalhada (só o resumo e o pagamento em lote); fluxo logado não testado.
 

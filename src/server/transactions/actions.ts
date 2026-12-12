@@ -4,10 +4,12 @@ import { revalidatePath } from "next/cache";
 
 import { createClient } from "@/lib/supabase/server";
 import { cardDueDate } from "@/lib/finance/card";
+import { decimalToCents } from "@/lib/finance/money";
 import {
   createExpenseSchema,
   createIncomeSchema,
   markRealizedSchema,
+  payCardInvoiceSchema,
   postponeSchema,
   transactionIdSchema,
   updateExpenseSchema,
@@ -784,6 +786,96 @@ export async function markRealized(input: unknown): Promise<ActionResult> {
 
   revalidateAll();
   return { success: true };
+}
+
+function centsToDecimal(cents: bigint): string {
+  const abs = cents < 0n ? -cents : cents;
+  const frac = String(abs % 100n).padStart(2, "0");
+  return `${cents < 0n ? "-" : ""}${abs / 100n}.${frac}`;
+}
+
+// Paga a fatura: quita todas as despesas em aberto do cartão no mês. O que já
+// foi pago em parte entra pelo restante; o planejado nunca muda.
+export async function payCardInvoice(
+  input: unknown
+): Promise<{ error: string } | { success: true; count: number }> {
+  const parsed = payCardInvoiceSchema.safeParse(input);
+  if (!parsed.success) return { error: GENERIC_ERROR };
+  const ctx = await requireMemberContext();
+  if (!ctx) return { error: GENERIC_ERROR };
+  const { cardId, month, date } = parsed.data;
+
+  const { data: rows, error } = await ctx.supabase
+    .from("transactions")
+    .select("id, status, planned_amount, actual_amount")
+    .eq("workspace_id", ctx.workspace.id)
+    .eq("payment_method_id", cardId)
+    .eq("competence_month", `${month}-01`)
+    .eq("nature", "consumer_expense")
+    .is("deleted_at", null)
+    .in("status", ["planned", "pending", "overdue", "partially_realized"]);
+  if (error) return { error: GENERIC_ERROR };
+  if (!rows || rows.length === 0) {
+    return { error: "Não há despesas em aberto neste cartão no mês." };
+  }
+
+  let paid = 0;
+  for (const row of rows) {
+    if (row.planned_amount === null) continue;
+    const planned = decimalToCents(String(row.planned_amount));
+    const done = decimalToCents(String(row.actual_amount ?? "0"));
+
+    if (row.actual_amount !== null && done > 0n) {
+      // Já tem pagamentos: soma o restante e só então encerra.
+      if (planned > done) {
+        const { error: partError } = await ctx.supabase
+          .from("transaction_installments")
+          .insert({
+            workspace_id: ctx.workspace.id,
+            transaction_id: row.id,
+            amount: centsToDecimal(planned - done),
+            paid_at: date,
+            created_by: ctx.user.id,
+          });
+        if (partError) continue;
+      }
+      const { error: closeError } = await ctx.supabase
+        .from("transactions")
+        .update({ status: "realized", updated_by: ctx.user.id })
+        .eq("id", row.id)
+        .eq("workspace_id", ctx.workspace.id);
+      if (!closeError) paid += 1;
+    } else {
+      const { error: payError } = await ctx.supabase
+        .from("transactions")
+        .update({
+          status: "realized",
+          actual_amount: row.planned_amount,
+          realized_date: date,
+          updated_by: ctx.user.id,
+        })
+        .eq("id", row.id)
+        .eq("workspace_id", ctx.workspace.id);
+      if (!payError) paid += 1;
+    }
+  }
+
+  await ctx.supabase.from("audit_logs").insert({
+    workspace_id: ctx.workspace.id,
+    user_id: ctx.user.id,
+    action: "card.invoice_paid",
+    entity_type: "payment_method",
+    entity_id: cardId,
+    summary: `Fatura ${month.slice(5)}/${month.slice(0, 4)} paga (${paid} de ${rows.length} despesas)`,
+  });
+
+  revalidateAll();
+  if (paid < rows.length) {
+    return {
+      error: `Só ${paid} de ${rows.length} despesas foram pagas. Confira a lista e tente de novo.`,
+    };
+  }
+  return { success: true, count: paid };
 }
 
 // Desfaz uma baixa feita por engano: apaga os pagamentos registrados e devolve
