@@ -112,6 +112,7 @@ export default async function DividasPage() {
                 liability={liability}
                 accounts={accountOptions}
                 payments={payments[liability.id] ?? []}
+                canManage={canManage}
               />
             ))}
           </section>
@@ -129,6 +130,7 @@ export default async function DividasPage() {
                   liability={liability}
                   accounts={accountOptions}
                   payments={payments[liability.id] ?? []}
+                  canManage={canManage}
                 />
               ))}
             </section>

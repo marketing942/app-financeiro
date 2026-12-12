@@ -276,10 +276,20 @@ Pendências reais:
 
 - Migração 0025 aplicada no Supabase de produção em 2026-12-12.
 - Fluxos logados não foram exercitados contra um Supabase real.
-- Saldo da dívida = original − pago: com juros, a dívida aparece quitada antes
-  das últimas parcelas (decisão de regra pendente).
-- Quitação antecipada avulsa não encerra as parcelas programadas.
 - Sem tela para editar/excluir dívida ou bem, nem para definir limites por
   categoria; `month_start_day` não é usado; patrimônio líquido não inclui o
   saldo das contas nem dos investimentos.
 - Cadastro é público; o limite mensal da Nylo não é atômico.
+
+## Dívida com juros e quitação antecipada (2026-12-12)
+
+- Parcelas abatem do saldo só a parte sem juros; amortizações abatem inteiras
+  (CALCULATIONS §5.3). O cadastro passa a pedir o valor sem juros.
+- O pagamento avulso tem três tipos: parcela do mês (dívida sem cronograma),
+  amortizar e quitar. Quitar (ou zerar o saldo) encerra as parcelas em aberto;
+  desfazer a quitação as devolve.
+- Migração 0026 (precisa ser aplicada no Supabase antes do deploy).
+- Validação: lint, typecheck, 56 unitários, build, 100 testes de banco, 60 E2E.
+
+Pendências reais: telas de dívida não foram exercitadas com login; amortização
+reduz o prazo (não recalcula o valor das parcelas).

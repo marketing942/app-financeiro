@@ -129,6 +129,7 @@ export default async function FinanciamentosPage() {
               liability={liability}
               accounts={accountOptions}
               payments={payments[liability.id] ?? []}
+              canManage={canManage}
             />
           ))}
         </section>

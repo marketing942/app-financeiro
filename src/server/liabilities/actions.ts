@@ -45,6 +45,8 @@ const paymentSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida."),
   accountId: z.string().uuid().optional().or(z.literal("")),
   realizedNow: z.boolean().default(true),
+  // Parcela (inclui juros), amortização (abate o saldo) ou quitação.
+  kind: z.enum(["installment", "extra", "payoff"]).default("extra"),
 });
 
 async function requireContext() {
@@ -215,8 +217,14 @@ export async function updateLiability(input: unknown): Promise<ActionResult> {
   return { success: true };
 }
 
-// Pagamento avulso (amortização/quitação). Parcelas do cronograma são
-// pagas pela própria página de Despesas/Financiamentos via markRealized.
+const PAYMENT_DESCRIPTIONS = {
+  installment: "Pagamento",
+  extra: "Amortização",
+  payoff: "Quitação",
+} as const;
+
+// Pagamento avulso. Parcelas do cronograma são pagas na lista do próprio
+// cartão da dívida, via markRealized.
 export async function registerLiabilityPayment(
   input: unknown
 ): Promise<ActionResult> {
@@ -228,6 +236,20 @@ export async function registerLiabilityPayment(
   if (!ctx) return { error: GENERIC_ERROR };
 
   const d = parsed.data;
+  if (Number(d.amount) <= 0) {
+    return { error: "Informe um valor maior que zero." };
+  }
+  // A quitação encerra as parcelas em aberto.
+  if (
+    d.kind === "payoff" &&
+    !resolvePermission(
+      ctx.workspace.role,
+      ctx.workspace.permissions,
+      "edit_liabilities"
+    )
+  ) {
+    return { error: "Você não tem permissão para quitar dívidas." };
+  }
   const { data: liability } = await ctx.supabase
     .from("liabilities")
     .select("name, purpose_classification")
@@ -239,7 +261,8 @@ export async function registerLiabilityPayment(
   const { error } = await ctx.supabase.from("transactions").insert({
     workspace_id: ctx.workspace.id,
     nature: "debt_payment",
-    description: `Pagamento — ${liability.name}`,
+    description: `${PAYMENT_DESCRIPTIONS[d.kind]} — ${liability.name}`,
+    debt_payment_kind: d.kind,
     account_id: d.accountId || null,
     liability_id: d.liabilityId,
     purpose_classification: liability.purpose_classification,
@@ -259,7 +282,7 @@ export async function registerLiabilityPayment(
     action: "liability.payment_registered",
     entity_type: "liability",
     entity_id: d.liabilityId,
-    summary: `Pagamento registrado em "${liability.name}"`,
+    summary: `${PAYMENT_DESCRIPTIONS[d.kind]} em "${liability.name}"`,
   });
 
   revalidateAll();

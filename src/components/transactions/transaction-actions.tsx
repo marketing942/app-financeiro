@@ -111,8 +111,10 @@ export function TransactionActions({
   ].includes(row.status);
   // Com valor já pago, cancelar ou "sem demanda" exige reabrir antes.
   const canDiscard = isOpenStatus && row.status !== "partially_realized";
+  // Parcela encerrada por quitação só volta quando a quitação é desfeita.
   const isPaidStatus =
-    row.status === "realized" || row.status === "partially_realized";
+    !row.closedByPayoff &&
+    (row.status === "realized" || row.status === "partially_realized");
   const canEdit =
     isOpenStatus &&
     ((kind === "expense" && !!expenseCategories && !!accounts) ||
@@ -292,19 +294,20 @@ export function TransactionActions({
                 Reabrir (desfazer baixa)
               </DropdownMenuItem>
             )}
-            {(row.status === "no_demand" || row.status === "canceled") && (
-              <DropdownMenuItem
-                onSelect={() =>
-                  run(
-                    () => reactivateTransaction({ transactionId: row.id }),
-                    "Lançamento reativado."
-                  )
-                }
-              >
-                <PlayCircle />
-                Reativar
-              </DropdownMenuItem>
-            )}
+            {!row.closedByPayoff &&
+              (row.status === "no_demand" || row.status === "canceled") && (
+                <DropdownMenuItem
+                  onSelect={() =>
+                    run(
+                      () => reactivateTransaction({ transactionId: row.id }),
+                      "Lançamento reativado."
+                    )
+                  }
+                >
+                  <PlayCircle />
+                  Reativar
+                </DropdownMenuItem>
+              )}
             <DropdownMenuItem
               onSelect={() =>
                 run(

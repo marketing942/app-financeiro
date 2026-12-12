@@ -1203,17 +1203,23 @@ export async function duplicateTransaction(
        other_deductions_amount_planned, competence_month, due_date,
        payment_method_id, payment_instruction_id, note, purchase_date,
        counter_account_id, investment_id, liability_id, asset_id, project_id,
-       project_cost_category_id`
+       project_cost_category_id, series_id, debt_payment_kind`
     )
     .eq("id", parsed.data.transactionId)
     .eq("workspace_id", ctx.workspace.id)
     .maybeSingle();
   if (!original) return { error: GENERIC_ERROR };
 
+  // A cópia sai da série; sem isto a cópia de uma parcela viraria amortização.
+  const { series_id: seriesId, ...fields } = original;
+
   const { data, error } = await ctx.supabase
     .from("transactions")
     .insert({
-      ...original,
+      ...fields,
+      debt_payment_kind:
+        fields.debt_payment_kind ??
+        (seriesId && fields.nature === "debt_payment" ? "installment" : null),
       description: `${original.description} (cópia)`,
       status: "planned",
       origin: "manual",

@@ -18,6 +18,7 @@ import {
 import {
   decimalToCents,
   formatBRL,
+  formatCentsBRL,
   parseMoneyInput,
 } from "@/lib/finance/money";
 import { formatDateBR } from "@/lib/finance/labels";
@@ -54,20 +55,38 @@ type Option = { id: string; name: string };
 
 const COLLAPSED_COUNT = 3;
 
+type PaymentKind = "installment" | "extra" | "payoff";
+
+const KIND_OPTIONS: Record<PaymentKind, { title: string; hint: string }> = {
+  installment: {
+    title: "Parcela do mês",
+    hint: "Abate do saldo só a parte sem juros.",
+  },
+  extra: {
+    title: "Amortizar",
+    hint: "O valor inteiro abate o saldo. As parcelas continuam até o saldo zerar.",
+  },
+  payoff: {
+    title: "Quitar a dívida",
+    hint: "Encerra as parcelas em aberto. Informe quanto foi pago de fato, com desconto ou multa.",
+  },
+};
+
 export function LiabilityCard({
   liability,
   accounts,
   payments,
+  canManage,
 }: {
   liability: Liability;
   accounts: Option[];
   payments: TransactionRow[];
+  canManage: boolean;
 }) {
   const [payOpen, setPayOpen] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
-  const [amount, setAmount] = useState(
-    liability.installmentAmount?.replace(".", ",") ?? ""
-  );
+  const [amount, setAmount] = useState("");
+  const [kind, setKind] = useState<PaymentKind>("extra");
   const [date, setDate] = useState(todayISO());
   const [accountId, setAccountId] = useState("");
   const [realizedNow, setRealizedNow] = useState(true);
@@ -84,19 +103,48 @@ export function LiabilityCard({
     ? payments
     : openPayments.slice(0, COLLAPSED_COUNT);
 
-  // Sempre reabre com a data de hoje; com cronograma, o valor é livre porque
-  // este pagamento é extra (as parcelas são pagas na lista).
+  // Com cronograma, a parcela do mês é paga na lista, não por este botão.
+  const kinds: PaymentKind[] = [
+    ...(!hasSchedule && liability.installmentAmount
+      ? (["installment"] as const)
+      : []),
+    "extra",
+    ...(canManage ? (["payoff"] as const) : []),
+  ];
+
+  function chooseKind(next: PaymentKind) {
+    setKind(next);
+    const suggested =
+      next === "installment"
+        ? liability.installmentAmount
+        : next === "payoff"
+          ? liability.currentBalance
+          : "";
+    setAmount(suggested?.replace(".", ",") ?? "");
+  }
+
   function openPay() {
-    setAmount(
-      hasSchedule ? "" : (liability.installmentAmount?.replace(".", ",") ?? "")
-    );
+    chooseKind(kinds[0]!);
     setDate(todayISO());
     setPayOpen(true);
   }
 
   const original = decimalToCents(liability.originalAmount);
-  const paid = decimalToCents(liability.paidAmount);
-  const pct = original > 0n ? Number((paid * 10000n) / original) / 100 : null;
+  const balance = decimalToCents(liability.currentBalance);
+  // Progresso pelo saldo abatido: os juros pagos não quitam a dívida.
+  const pct =
+    original > 0n
+      ? Number(((original - balance) * 10000n) / original) / 100
+      : null;
+  const scheduled = openPayments.reduce(
+    (total, p) =>
+      p.seriesId
+        ? total +
+          decimalToCents(p.plannedAmount ?? "0") -
+          decimalToCents(p.actualAmount ?? "0")
+        : total,
+    0n
+  );
   const isOpen = !["settled", "canceled"].includes(liability.status);
 
   function pay() {
@@ -112,6 +160,7 @@ export function LiabilityCard({
         date,
         accountId,
         realizedNow,
+        kind,
       });
       if ("error" in result) {
         toast.error(result.error);
@@ -174,9 +223,13 @@ export function LiabilityCard({
             </div>
             <div className="text-muted-foreground flex flex-wrap justify-between gap-2 text-xs tabular-nums">
               <span>
-                Pago {formatBRL(liability.paidAmount)} ({pct.toFixed(0)}%)
+                Quitado {pct.toFixed(0)}% · pago{" "}
+                {formatBRL(liability.paidAmount)}
               </span>
-              <span>Resta {formatBRL(liability.currentBalance)}</span>
+              <span>Saldo devedor {formatBRL(liability.currentBalance)}</span>
+              {scheduled > balance && (
+                <span>Em parcelas {formatCentsBRL(scheduled)} (com juros)</span>
+              )}
               {liability.installmentsRemaining !== null && (
                 <span>
                   {liability.installmentsRemaining} parcelas restantes
@@ -208,13 +261,23 @@ export function LiabilityCard({
                         {formatDateBR(payment.dueDate)}
                         {payment.installmentNumber
                           ? ` · parcela ${payment.installmentNumber}/${payment.installmentCount}`
-                          : ""}
+                          : payment.debtPaymentKind === "payoff"
+                            ? " · quitação"
+                            : payment.debtPaymentKind === "extra"
+                              ? " · amortização"
+                              : ""}
                       </span>
                       <Badge
-                        variant={STATUS_BADGE_VARIANTS[payment.status]}
+                        variant={
+                          payment.closedByPayoff
+                            ? "outline"
+                            : STATUS_BADGE_VARIANTS[payment.status]
+                        }
                         className="w-fit"
                       >
-                        {EXPENSE_STATUS_LABELS[payment.status]}
+                        {payment.closedByPayoff
+                          ? "Encerrada na quitação"
+                          : EXPENSE_STATUS_LABELS[payment.status]}
                       </Badge>
                     </div>
                     <span className="font-medium tabular-nums">
@@ -254,7 +317,11 @@ export function LiabilityCard({
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={openPay}>
               <HandCoins />
-              {hasSchedule ? "Pagamento extra" : "Pagar / amortizar"}
+              {hasSchedule
+                ? canManage
+                  ? "Amortizar ou quitar"
+                  : "Amortizar"
+                : "Pagar / amortizar"}
             </Button>
             <Button
               size="sm"
@@ -272,16 +339,43 @@ export function LiabilityCard({
       </CardContent>
 
       <Dialog open={payOpen} onOpenChange={setPayOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[90svh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Pagar “{liability.name}”</DialogTitle>
             <DialogDescription>
               Reduz o caixa e o saldo devedor — o valor dos bens vinculados não
               muda.
               {hasSchedule &&
-                " Para pagar uma parcela do mês, use o botão Pagar na lista de parcelas; este é um valor extra."}
+                " Para pagar uma parcela do mês, use o botão Pagar na lista de parcelas."}
             </DialogDescription>
           </DialogHeader>
+          {kinds.length > 1 && (
+            <fieldset className="flex flex-col gap-2 text-sm">
+              <legend className="mb-2 font-medium">Tipo de pagamento</legend>
+              {kinds.map((value) => (
+                <label
+                  key={value}
+                  className="has-checked:border-primary has-checked:bg-accent/50 flex cursor-pointer items-start gap-2 rounded-md border p-3"
+                >
+                  <input
+                    type="radio"
+                    name={`pay-kind-${liability.id}`}
+                    className="accent-primary mt-1"
+                    checked={kind === value}
+                    onChange={() => chooseKind(value)}
+                  />
+                  <span className="flex flex-col">
+                    <span className="font-medium">
+                      {KIND_OPTIONS[value].title}
+                    </span>
+                    <span className="text-muted-foreground text-xs">
+                      {KIND_OPTIONS[value].hint}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-2">
               <Label htmlFor={`pay-amount-${liability.id}`}>Valor (R$)</Label>
@@ -376,7 +470,7 @@ export function LiabilityCard({
                 {simulation.projectedFinish
                   ? ` (previsão: ${formatDateBR(simulation.projectedFinish)})`
                   : ""}
-                . Saldo a quitar: {formatBRL(simulation.totalToPay)}.
+                . Ainda sairá do caixa: {formatBRL(simulation.totalToPay)}.
               </p>
             </div>
           )}

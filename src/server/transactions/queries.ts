@@ -32,6 +32,9 @@ export type TransactionRow = {
   installmentCount: number | null;
   seriesId: string | null;
   paymentInstructionId: string | null;
+  // Só preenchidos nas listas de dívida.
+  debtPaymentKind?: "installment" | "extra" | "payoff" | null;
+  closedByPayoff?: boolean;
   note: string | null;
   cardId: string | null;
   cardName: string | null;
@@ -123,7 +126,9 @@ export async function listDebtPayments(
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("transactions")
-    .select(`liability_id, ${SELECT_COLUMNS}`)
+    .select(
+      `liability_id, debt_payment_kind, closed_by_payoff, ${SELECT_COLUMNS}`
+    )
     .eq("workspace_id", workspaceId)
     .eq("nature", "debt_payment")
     .not("liability_id", "is", null)
@@ -132,8 +137,16 @@ export async function listDebtPayments(
 
   const byLiability: Record<string, TransactionRow[]> = {};
   if (error || !data) return byLiability;
-  for (const row of data as unknown as (RawRow & { liability_id: string })[]) {
-    (byLiability[row.liability_id] ??= []).push(mapRow(row));
+  for (const row of data as unknown as (RawRow & {
+    liability_id: string;
+    debt_payment_kind: TransactionRow["debtPaymentKind"];
+    closed_by_payoff: boolean;
+  })[]) {
+    (byLiability[row.liability_id] ??= []).push({
+      ...mapRow(row),
+      debtPaymentKind: row.debt_payment_kind,
+      closedByPayoff: row.closed_by_payoff,
+    });
   }
   return byLiability;
 }

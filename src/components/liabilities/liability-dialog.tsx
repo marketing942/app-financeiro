@@ -159,7 +159,7 @@ export function LiabilityDialog({
               </Select>
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="liab-original">Valor total devido (R$)</Label>
+              <Label htmlFor="liab-original">Valor sem juros (R$)</Label>
               <Input
                 id="liab-original"
                 inputMode="decimal"
@@ -174,6 +174,11 @@ export function LiabilityDialog({
               )}
             </div>
           </div>
+
+          <p className="text-muted-foreground -mt-2 text-xs">
+            Informe quanto você deve sem os juros. Eles entram no valor das
+            parcelas e não abatem o saldo.
+          </p>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="flex flex-col gap-2">

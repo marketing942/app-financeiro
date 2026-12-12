@@ -128,6 +128,22 @@ com `valuation_source='purchase'`.
 Reduz caixa e saldo devedor, aumenta valor pago e patrimônio líquido
 (via redução de passivos). **Não altera o valor do bem.**
 
+O valor original da dívida é informado **sem juros**.
+
+```
+total_parcelado   = total do cronograma (ou nº de parcelas × valor da parcela)
+proporcao         = total_parcelado > valor_original ? valor_original / total_parcelado : 1
+principal_abatido = Σ parcelas pagas × proporcao + Σ amortizações
+saldo_devedor     = max(0, valor_original − principal_abatido)
+valor_pago        = Σ de todo o dinheiro pago (inclui juros)
+```
+
+- Parcela quitada conta o valor previsto dela, mesmo com desconto ou multa;
+  parcela paga em parte conta só o que foi pago.
+- **Quitação** (ou saldo zerado) deixa a dívida "Quitada" e encerra as parcelas
+  em aberto. Desfazer o pagamento devolve as parcelas.
+- Metas de quitação medem `valor_original − saldo_devedor`.
+
 ### 5.4 Reserva de emergência (meta calculada opcional)
 
 ```
