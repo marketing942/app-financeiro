@@ -22,11 +22,20 @@ import {
 import { MonthNav } from "@/components/month-nav";
 import { ExpenseDialog } from "./expense-dialog";
 import { ExpenseRow } from "./expense-row";
+import { ExpenseSearch } from "./expense-search";
 
 export const metadata: Metadata = { title: "Despesas" };
 
 function currentMonth(): string {
   return new Date().toISOString().slice(0, 7);
+}
+
+// Sem acento e sem diferença de maiúsculas.
+function normalize(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 }
 
 function sum(rows: TransactionRow[], field: "plannedAmount" | "actualAmount") {
@@ -40,21 +49,39 @@ function sum(rows: TransactionRow[], field: "plannedAmount" | "actualAmount") {
 export default async function DespesasPage({
   searchParams,
 }: {
-  searchParams: Promise<{ mes?: string }>;
+  searchParams: Promise<{ mes?: string; q?: string }>;
 }) {
-  const { mes } = await searchParams;
+  const { mes, q } = await searchParams;
+  const query = (q ?? "").trim().slice(0, 80);
   const month = /^\d{4}-\d{2}$/.test(mes ?? "") ? mes! : currentMonth();
 
   const { active } = await getActiveWorkspace();
   if (!active) return null;
 
-  const [expenses, cashflow, categories, accounts, cards] = await Promise.all([
-    listTransactionsByMonth(active.id, month, ["consumer_expense"]),
-    getMonthlyCashflow(active.id, month),
-    getCategories(active.id, "expense"),
-    getAccounts(active.id),
-    getCards(active.id),
-  ]);
+  const [allExpenses, cashflow, categories, accounts, cards] =
+    await Promise.all([
+      listTransactionsByMonth(active.id, month, ["consumer_expense"]),
+      getMonthlyCashflow(active.id, month),
+      getCategories(active.id, "expense"),
+      getAccounts(active.id),
+      getCards(active.id),
+    ]);
+
+  const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
+  const needle = normalize(query);
+  const expenses = needle
+    ? allExpenses.filter((row) =>
+        normalize(
+          [
+            row.description,
+            row.categoryId ? categoryNames.get(row.categoryId) : "",
+            row.cardName,
+          ]
+            .filter(Boolean)
+            .join(" ")
+        ).includes(needle)
+      )
+    : allExpenses;
 
   // Opções de categoria e conta reutilizadas na criação e na edição.
   const categoryOptions = categories
@@ -116,6 +143,8 @@ export default async function DespesasPage({
         ))}
       </dl>
 
+      <ExpenseSearch initial={query} />
+
       {expenses.length === 0 ? (
         <Card className="border-dashed">
           <CardHeader className="items-center py-10 text-center">
@@ -123,10 +152,15 @@ export default async function DespesasPage({
               className="text-muted-foreground mx-auto size-10"
               aria-hidden="true"
             />
-            <CardTitle>Nenhuma despesa neste mês</CardTitle>
+            <CardTitle>
+              {query
+                ? `Nada encontrado para “${query}”`
+                : "Nenhuma despesa neste mês"}
+            </CardTitle>
             <CardDescription>
-              Registre contas, compras e assinaturas — únicas, recorrentes ou
-              parceladas, com dados de pagamento opcionais.
+              {query
+                ? "Confira a escrita ou limpe a busca."
+                : "Registre contas, compras e assinaturas — únicas, recorrentes ou parceladas, com dados de pagamento opcionais."}
             </CardDescription>
           </CardHeader>
         </Card>
