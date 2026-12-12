@@ -569,6 +569,85 @@ export async function markRealized(input: unknown): Promise<ActionResult> {
   return { success: true };
 }
 
+// Desfaz uma baixa feita por engano: apaga os pagamentos registrados e devolve
+// o lançamento a "previsto" (ou "atrasado", se já venceu). O planejado nunca
+// foi alterado, então volta exatamente como estava. Fica no log de auditoria.
+export async function reopenTransaction(input: unknown): Promise<ActionResult> {
+  const parsed = transactionIdSchema.safeParse(input);
+  if (!parsed.success) return { error: GENERIC_ERROR };
+  const ctx = await requireMemberContext();
+  if (!ctx) return { error: GENERIC_ERROR };
+  const id = parsed.data.transactionId;
+
+  const { data: tx, error: txError } = await ctx.supabase
+    .from("transactions")
+    .select("id, status, due_date, actual_amount")
+    .eq("id", id)
+    .eq("workspace_id", ctx.workspace.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (txError || !tx) return { error: GENERIC_ERROR };
+  if (tx.status !== "realized" && tx.status !== "partially_realized") {
+    return { error: "Só é possível reabrir lançamentos já pagos." };
+  }
+
+  const { data: parts, error: partsError } = await ctx.supabase
+    .from("transaction_installments")
+    .select("id")
+    .eq("transaction_id", id)
+    .eq("workspace_id", ctx.workspace.id);
+  if (partsError) return { error: GENERIC_ERROR };
+
+  if (parts && parts.length > 0) {
+    const { data: removed, error } = await ctx.supabase
+      .from("transaction_installments")
+      .delete()
+      .eq("transaction_id", id)
+      .eq("workspace_id", ctx.workspace.id)
+      .select("id");
+    if (error || (removed?.length ?? 0) < parts.length) {
+      return {
+        error: "Você não tem permissão para desfazer pagamentos registrados.",
+      };
+    }
+  }
+
+  const today = new Date().toLocaleDateString("en-CA", {
+    timeZone: "America/Recife",
+  });
+  const { data, error } = await ctx.supabase
+    .from("transactions")
+    .update({
+      status: tx.due_date && tx.due_date < today ? "overdue" : "planned",
+      actual_amount: null,
+      realized_date: null,
+      gross_amount_actual: null,
+      tax_amount_actual: 0,
+      social_security_amount_actual: 0,
+      fee_amount_actual: 0,
+      commission_amount_actual: 0,
+      other_deductions_amount_actual: 0,
+      updated_by: ctx.user.id,
+    })
+    .eq("id", id)
+    .eq("workspace_id", ctx.workspace.id)
+    .select("id")
+    .maybeSingle();
+  if (error || !data) return { error: GENERIC_ERROR };
+
+  await ctx.supabase.from("audit_logs").insert({
+    workspace_id: ctx.workspace.id,
+    user_id: ctx.user.id,
+    action: "transaction.reopened",
+    entity_type: "transaction",
+    entity_id: id,
+    summary: `Baixa desfeita (valor registrado: ${tx.actual_amount ?? "0"})`,
+  });
+
+  revalidateAll();
+  return { success: true };
+}
+
 async function setStatus(
   transactionId: string,
   status: string,

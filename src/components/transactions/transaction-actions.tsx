@@ -12,6 +12,7 @@ import {
   PauseCircle,
   Pencil,
   PlayCircle,
+  Undo2,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -24,6 +25,7 @@ import {
   markRealized,
   postponeTransaction,
   reactivateTransaction,
+  reopenTransaction,
   revealPaymentInstruction,
   setNoDemand,
 } from "@/server/transactions/actions";
@@ -82,6 +84,7 @@ export function TransactionActions({
   const [postponeOpen, setPostponeOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [reopenOpen, setReopenOpen] = useState(false);
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState("");
   const [partial, setPartial] = useState(false);
@@ -95,6 +98,8 @@ export function TransactionActions({
     "overdue",
     "partially_realized",
   ].includes(row.status);
+  const isPaidStatus =
+    row.status === "realized" || row.status === "partially_realized";
   const canEdit =
     isOpenStatus &&
     ((kind === "expense" && !!expenseCategories && !!accounts) ||
@@ -237,6 +242,12 @@ export function TransactionActions({
                 Sem demanda
               </DropdownMenuItem>
             )}
+            {isPaidStatus && (
+              <DropdownMenuItem onSelect={() => setReopenOpen(true)}>
+                <Undo2 />
+                Reabrir (desfazer baixa)
+              </DropdownMenuItem>
+            )}
             {(row.status === "no_demand" || row.status === "canceled") && (
               <DropdownMenuItem
                 onSelect={() =>
@@ -319,6 +330,39 @@ export function TransactionActions({
           onOpenChange={setEditOpen}
         />
       )}
+
+      {/* Reabrir: desfaz uma baixa feita por engano */}
+      <Dialog open={reopenOpen} onOpenChange={setReopenOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reabrir “{row.description}”?</DialogTitle>
+            <DialogDescription>
+              O lançamento volta para em aberto e o valor {doneWord} (
+              {formatCentsBRL(paidCents)}) é removido dos totais. O valor
+              planejado continua o mesmo e você poderá registrar o pagamento
+              de novo.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReopenOpen(false)}>
+              Voltar
+            </Button>
+            <Button
+              disabled={isPending}
+              onClick={() =>
+                run(
+                  () => reopenTransaction({ transactionId: row.id }),
+                  "Lançamento reaberto.",
+                  () => setReopenOpen(false)
+                )
+              }
+            >
+              {isPending && <Loader2 className="animate-spin" />}
+              Reabrir
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Receber/Pagar (total ou parcial) */}
       <Dialog open={realizeOpen} onOpenChange={setRealizeOpen}>
