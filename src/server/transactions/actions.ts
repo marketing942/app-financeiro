@@ -17,9 +17,18 @@ import {
   updateIncomeSchema,
 } from "@/lib/validation/transactions";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
+import { todayISO } from "@/lib/finance/today";
 
 const GENERIC_ERROR = "Não foi possível concluir a operação. Tente novamente.";
-const PATHS = ["/receitas", "/despesas", "/investimentos", "/patrimonio", "/"];
+const PATHS = [
+  "/receitas",
+  "/despesas",
+  "/investimentos",
+  "/patrimonio",
+  "/dividas",
+  "/financiamentos",
+  "/",
+];
 
 type ActionResult = { error: string } | { success: true };
 
@@ -36,6 +45,7 @@ async function requireMemberContext() {
 
 function revalidateAll() {
   for (const path of PATHS) revalidatePath(path);
+  revalidatePath("/(app)/projetos/[id]", "page");
 }
 
 function monthOf(dateISO: string): string {
@@ -47,6 +57,13 @@ function emptyToNull(value: string | undefined | null): string | null {
 }
 
 const FREQUENCY_HORIZON_MONTHS = 12;
+
+// Situações em que o lançamento ainda aceita pagamento, edição ou adiamento.
+const OPEN_STATUSES = ["planned", "pending", "overdue", "partially_realized"];
+// Sem nenhum valor pago: só estas podem virar "sem demanda" ou "cancelada"
+// (senão o que já foi pago sumiria dos totais).
+const UNPAID_STATUSES = ["planned", "pending", "overdue"];
+const NOT_OPEN_ERROR = "Este lançamento não está em aberto. Atualize a página.";
 
 type SeriesConfig = {
   recurrence: string;
@@ -463,10 +480,11 @@ export async function rebuildExpenseSeries(
   );
   if (checkError) return { error: deleteSeriesError(checkError.message) };
 
+  // Compra no cartão não leva instrução de pagamento (é paga na fatura).
   const created = await insertExpense(
     ctx,
     parsed.data,
-    series.payment_instruction_id
+    parsed.data.cardId ? null : series.payment_instruction_id
   );
   if ("error" in created) {
     revalidateAll();
@@ -584,6 +602,28 @@ export async function createIncome(input: unknown): Promise<ActionResult> {
   return { success: true };
 }
 
+// Baixar o previsto até o valor já pago quita o lançamento; sem isto ele
+// ficaria "parcial" para sempre, sem nada a pagar.
+async function closeIfFullyPaid(
+  ctx: MemberContext,
+  row: {
+    id: string;
+    status: string;
+    planned_amount: unknown;
+    actual_amount: unknown;
+  }
+): Promise<void> {
+  if (row.status !== "partially_realized") return;
+  if (row.planned_amount === null || row.actual_amount === null) return;
+  const planned = decimalToCents(String(row.planned_amount));
+  if (decimalToCents(String(row.actual_amount)) < planned) return;
+  await ctx.supabase
+    .from("transactions")
+    .update({ status: "realized", updated_by: ctx.user.id })
+    .eq("id", row.id)
+    .eq("workspace_id", ctx.workspace.id);
+}
+
 // Edita um lançamento previsto de despesa (a ocorrência informada; séries e
 // instruções de pagamento seguem seus próprios fluxos). O realizado, quando já
 // registrado, é preservado — só os campos previstos são alterados.
@@ -616,9 +656,12 @@ export async function updateExpense(input: unknown): Promise<ActionResult> {
     .eq("id", d.transactionId)
     .eq("workspace_id", ctx.workspace.id)
     .eq("nature", "consumer_expense")
-    .select("id")
+    .in("status", OPEN_STATUSES)
+    .select("id, status, planned_amount, actual_amount")
     .maybeSingle();
-  if (error || !data) return { error: GENERIC_ERROR };
+  if (error) return { error: GENERIC_ERROR };
+  if (!data) return { error: NOT_OPEN_ERROR };
+  await closeIfFullyPaid(ctx, data);
 
   await ctx.supabase.from("audit_logs").insert({
     workspace_id: ctx.workspace.id,
@@ -685,9 +728,12 @@ export async function updateIncome(input: unknown): Promise<ActionResult> {
     .eq("id", d.transactionId)
     .eq("workspace_id", ctx.workspace.id)
     .eq("nature", "income")
-    .select("id")
+    .in("status", OPEN_STATUSES)
+    .select("id, status, planned_amount, actual_amount")
     .maybeSingle();
-  if (error || !data) return { error: GENERIC_ERROR };
+  if (error) return { error: GENERIC_ERROR };
+  if (!data) return { error: NOT_OPEN_ERROR };
+  await closeIfFullyPaid(ctx, data);
 
   await ctx.supabase.from("audit_logs").insert({
     workspace_id: ctx.workspace.id,
@@ -714,6 +760,15 @@ export async function markRealized(input: unknown): Promise<ActionResult> {
   if (!ctx) return { error: GENERIC_ERROR };
 
   const d = parsed.data;
+  const { data: current } = await ctx.supabase
+    .from("transactions")
+    .select("status")
+    .eq("id", d.transactionId)
+    .eq("workspace_id", ctx.workspace.id)
+    .maybeSingle();
+  if (!current || !OPEN_STATUSES.includes(current.status)) {
+    return { error: NOT_OPEN_ERROR };
+  }
   const hasAmount = Number(d.amount) > 0;
   const addInstallment = () =>
     ctx.supabase.from("transaction_installments").insert({
@@ -982,9 +1037,7 @@ async function reopenOne(
     }
   }
 
-  const today = new Date().toLocaleDateString("en-CA", {
-    timeZone: "America/Recife",
-  });
+  const today = todayISO();
   const { data, error } = await ctx.supabase
     .from("transactions")
     .update({
@@ -1017,24 +1070,28 @@ async function reopenOne(
   return { success: true };
 }
 
+// A tela esconde os botões inválidos, mas quem vale é o filtro de `from`.
 async function setStatus(
   transactionId: string,
   status: string,
+  from: string[],
+  blockedMessage: string,
   auditAction: string,
-  auditSummary: string,
-  extra: Record<string, unknown> = {}
+  auditSummary: string
 ): Promise<ActionResult> {
   const ctx = await requireMemberContext();
   if (!ctx) return { error: GENERIC_ERROR };
 
   const { data, error } = await ctx.supabase
     .from("transactions")
-    .update({ status, updated_by: ctx.user.id, ...extra })
+    .update({ status, updated_by: ctx.user.id })
     .eq("id", transactionId)
     .eq("workspace_id", ctx.workspace.id)
+    .in("status", from)
     .select("id")
     .maybeSingle();
-  if (error || !data) return { error: GENERIC_ERROR };
+  if (error) return { error: GENERIC_ERROR };
+  if (!data) return { error: blockedMessage };
 
   await ctx.supabase.from("audit_logs").insert({
     workspace_id: ctx.workspace.id,
@@ -1055,6 +1112,8 @@ export async function setNoDemand(input: unknown): Promise<ActionResult> {
   return setStatus(
     parsed.data.transactionId,
     "no_demand",
+    UNPAID_STATUSES,
+    "Há um pagamento registrado. Reabra a despesa antes de marcar sem demanda.",
     "transaction.no_demand",
     "Despesa marcada como sem demanda"
   );
@@ -1068,6 +1127,8 @@ export async function reactivateTransaction(
   return setStatus(
     parsed.data.transactionId,
     "planned",
+    ["no_demand", "canceled"],
+    NOT_OPEN_ERROR,
     "transaction.reactivated",
     "Lançamento reativado"
   );
@@ -1079,6 +1140,8 @@ export async function cancelTransaction(input: unknown): Promise<ActionResult> {
   return setStatus(
     parsed.data.transactionId,
     "canceled",
+    UNPAID_STATUSES,
+    "Há um pagamento registrado. Reabra o lançamento antes de cancelar.",
     "transaction.canceled",
     "Lançamento cancelado"
   );
@@ -1103,9 +1166,11 @@ export async function postponeTransaction(
     })
     .eq("id", parsed.data.transactionId)
     .eq("workspace_id", ctx.workspace.id)
+    .in("status", OPEN_STATUSES)
     .select("id")
     .maybeSingle();
-  if (error || !data) return { error: GENERIC_ERROR };
+  if (error) return { error: GENERIC_ERROR };
+  if (!data) return { error: NOT_OPEN_ERROR };
 
   await ctx.supabase.from("audit_logs").insert({
     workspace_id: ctx.workspace.id,
@@ -1136,7 +1201,9 @@ export async function duplicateTransaction(
        gross_amount_planned, tax_amount_planned, social_security_amount_planned,
        fee_amount_planned, commission_amount_planned,
        other_deductions_amount_planned, competence_month, due_date,
-       payment_method_id, payment_instruction_id, note`
+       payment_method_id, payment_instruction_id, note, purchase_date,
+       counter_account_id, investment_id, liability_id, asset_id, project_id,
+       project_cost_category_id`
     )
     .eq("id", parsed.data.transactionId)
     .eq("workspace_id", ctx.workspace.id)

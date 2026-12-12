@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
-import { draftTransactionSchema } from "@/lib/ai/schemas";
+import { storedDraftSchema } from "@/lib/ai/schemas";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
 
 const GENERIC_ERROR = "Não foi possível concluir a operação. Tente novamente.";
@@ -15,7 +15,7 @@ type ActionResult = { error: string } | { success: true };
 // loop da IA (AI_NYLO §4). Revalidado no servidor com as permissões do
 // usuário; o registro nasce com origin='nylo_draft' e é auditado.
 export async function confirmNyloDraft(input: unknown): Promise<ActionResult> {
-  const parsed = draftTransactionSchema.safeParse(input);
+  const parsed = storedDraftSchema.safeParse(input);
   if (!parsed.success) {
     return { error: "Rascunho inválido. Revise os campos." };
   }
@@ -35,40 +35,63 @@ export async function confirmNyloDraft(input: unknown): Promise<ActionResult> {
     d.nature
   );
 
+  if (d.workspaceId && d.workspaceId !== active.id) {
+    return {
+      error:
+        "Este rascunho é de outro espaço. Troque o espaço e tente de novo.",
+    };
+  }
+
+  // A categoria precisa ser do mesmo tipo (receita/despesa) e estar ativa.
+  const isIncome = d.nature === "income";
   let categoryId: string | null = null;
-  if (d.categoryName) {
-    const { data: category } = await supabase
+  if (d.categoryId || d.categoryName) {
+    const query = supabase
       .from("categories")
       .select("id")
       .eq("workspace_id", active.id)
-      .ilike("name", d.categoryName)
+      .eq("kind", isIncome ? "income" : "expense")
+      .is("archived_at", null);
+    const { data: category } = await (
+      d.categoryId
+        ? query.eq("id", d.categoryId)
+        : query.ilike("name", d.categoryName!)
+    )
       .limit(1)
       .maybeSingle();
     categoryId = category?.id ?? null;
+  }
+  if (d.nature === "consumer_expense" && !categoryId) {
+    return { error: "Escolha a categoria da despesa." };
   }
 
   const { data: created, error } = await supabase
     .from("transactions")
     .insert({
+      ...(d.draftId ? { id: d.draftId } : {}),
       workspace_id: active.id,
       nature: d.nature,
       description: d.description,
       category_id: categoryId,
+      income_class: isIncome ? (d.incomeClass ?? "active_variable") : null,
       purpose_classification: needsPurpose ? "personal_consumption" : null,
       planned_amount: d.amount,
       actual_amount: d.isPlanned ? null : d.amount,
       competence_month: `${d.date.slice(0, 7)}-01`,
-      due_date: d.isPlanned ? d.date : null,
+      due_date: d.date,
       realized_date: d.isPlanned ? null : d.date,
       status: d.isPlanned ? "planned" : "realized",
       origin: "nylo_draft",
-      note: d.note || null,
+      note: isIncome ? d.note || null : null,
       created_by: user.id,
       updated_by: user.id,
     })
     .select("id")
     .single();
 
+  if (error?.code === "23505") {
+    return { error: "Este rascunho já foi confirmado." };
+  }
   if (error || !created) return { error: GENERIC_ERROR };
 
   await supabase.from("audit_logs").insert({
@@ -82,6 +105,8 @@ export async function confirmNyloDraft(input: unknown): Promise<ActionResult> {
 
   revalidatePath("/despesas");
   revalidatePath("/receitas");
+  revalidatePath("/investimentos");
+  revalidatePath("/");
   revalidatePath("/nylo");
   return { success: true };
 }

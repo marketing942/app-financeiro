@@ -19,7 +19,7 @@ import {
 import { signUp } from "@/server/auth/actions";
 import { signUpSchema, type SignUpInput } from "@/lib/validation/auth";
 
-export function CadastroForm() {
+export function CadastroForm({ next }: { next?: string }) {
   const [serverError, setServerError] = useState<string>();
   const [isPending, startTransition] = useTransition();
 
@@ -36,7 +36,7 @@ export function CadastroForm() {
   function onSubmit(values: SignUpInput) {
     setServerError(undefined);
     startTransition(async () => {
-      const result = await signUp(values);
+      const result = await signUp(values, next);
       if (result && "error" in result) {
         setServerError(result.error);
       }

@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { confirmNyloDraft } from "@/server/nylo/actions";
-import { DRAFT_NATURES, type DraftTransaction } from "@/lib/ai/schemas";
+import { DRAFT_NATURES, type StoredDraft } from "@/lib/ai/schemas";
+import { INCOME_CLASS_LABELS } from "@/lib/finance/labels";
 import { parseMoneyInput } from "@/lib/finance/money";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -30,13 +31,44 @@ const NATURE_LABELS: Record<(typeof DRAFT_NATURES)[number], string> = {
 
 // Rascunho da Nylo: todos os campos editáveis; NADA é criado sem o
 // clique explícito em "Confirmar lançamento" (AI_NYLO §4).
-export function DraftCard({ draft }: { draft: DraftTransaction }) {
+export type DraftCategory = {
+  id: string;
+  name: string;
+  kind: "income" | "expense";
+};
+
+export function DraftCard({
+  draft,
+  categories,
+  alreadyConfirmed,
+}: {
+  draft: StoredDraft;
+  categories: DraftCategory[];
+  alreadyConfirmed: boolean;
+}) {
+  const id = useId();
   const [nature, setNature] = useState(draft.nature);
   const [description, setDescription] = useState(draft.description);
   const [amount, setAmount] = useState(draft.amount.replace(".", ","));
   const [date, setDate] = useState(draft.date);
   const [isPlanned, setIsPlanned] = useState(draft.isPlanned);
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmed, setConfirmed] = useState(alreadyConfirmed);
+  const [categoryId, setCategoryId] = useState(
+    () =>
+      categories.find(
+        (c) =>
+          c.name.toLowerCase() === draft.categoryName?.toLowerCase() &&
+          c.kind === (draft.nature === "income" ? "income" : "expense")
+      )?.id ?? ""
+  );
+  const [incomeClass, setIncomeClass] = useState(
+    draft.incomeClass ?? "active_variable"
+  );
+  const kind = nature === "income" ? "income" : "expense";
+  const options = categories.filter((c) => c.kind === kind);
+  const selectedCategory = options.some((c) => c.id === categoryId)
+    ? categoryId
+    : "";
   const [isPending, startTransition] = useTransition();
 
   function confirm() {
@@ -51,9 +83,12 @@ export function DraftCard({ draft }: { draft: DraftTransaction }) {
         description,
         amount: parsed,
         date,
-        categoryName: draft.categoryName,
+        categoryId: selectedCategory,
         isPlanned,
         note: draft.note,
+        draftId: draft.draftId,
+        workspaceId: draft.workspaceId,
+        incomeClass: nature === "income" ? incomeClass : undefined,
       });
       if ("error" in result) {
         toast.error(result.error);
@@ -103,33 +138,68 @@ export function DraftCard({ draft }: { draft: DraftTransaction }) {
             </Select>
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`draft-amount-${draft.description}`}>
-              Valor (R$)
-            </Label>
+            <Label htmlFor={`${id}-amount`}>Valor (R$)</Label>
             <Input
-              id={`draft-amount-${draft.description}`}
+              id={`${id}-amount`}
               inputMode="decimal"
               value={amount}
               onChange={(event) => setAmount(event.target.value)}
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`draft-desc-${draft.description}`}>Descrição</Label>
+            <Label htmlFor={`${id}-desc`}>Descrição</Label>
             <Input
-              id={`draft-desc-${draft.description}`}
+              id={`${id}-desc`}
               value={description}
               onChange={(event) => setDescription(event.target.value)}
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`draft-date-${draft.description}`}>Data</Label>
+            <Label htmlFor={`${id}-date`}>Data</Label>
             <Input
-              id={`draft-date-${draft.description}`}
+              id={`${id}-date`}
               type="date"
               value={date}
               onChange={(event) => setDate(event.target.value)}
             />
           </div>
+          {(nature === "income" || nature === "consumer_expense") && (
+            <div className="flex flex-col gap-1.5">
+              <Label>Categoria</Label>
+              <Select value={selectedCategory} onValueChange={setCategoryId}>
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Escolher categoria" />
+                </SelectTrigger>
+                <SelectContent>
+                  {options.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          {nature === "income" && (
+            <div className="flex flex-col gap-1.5">
+              <Label>Tipo de renda</Label>
+              <Select
+                value={incomeClass}
+                onValueChange={(v) => setIncomeClass(v as typeof incomeClass)}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(INCOME_CLASS_LABELS).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         <label className="flex items-center gap-2 text-sm">
           <Checkbox

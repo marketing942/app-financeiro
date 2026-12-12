@@ -64,6 +64,7 @@ import {
 import type { CreditCard as CardOption } from "@/server/cards/queries";
 import { IncomeDialog } from "@/app/(app)/receitas/income-dialog";
 import { ContributionEditDialog } from "@/app/(app)/investimentos/contribution-edit-dialog";
+import { todayISO } from "@/lib/finance/today";
 
 type Kind = "income" | "expense" | "investment";
 
@@ -89,6 +90,8 @@ export function TransactionActions({
   const [realizeOpen, setRealizeOpen] = useState(false);
   const [postponeOpen, setPostponeOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  // Cada abertura remonta o diálogo de edição com os valores atuais da linha.
+  const [editSession, setEditSession] = useState(0);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [rebuildDraft, setRebuildDraft] = useState<SeriesDraft | null>(null);
@@ -106,6 +109,8 @@ export function TransactionActions({
     "overdue",
     "partially_realized",
   ].includes(row.status);
+  // Com valor já pago, cancelar ou "sem demanda" exige reabrir antes.
+  const canDiscard = isOpenStatus && row.status !== "partially_realized";
   const isPaidStatus =
     row.status === "realized" || row.status === "partially_realized";
   const canEdit =
@@ -154,7 +159,7 @@ export function TransactionActions({
   function openRealize() {
     const remaining = plannedCents > paidCents ? plannedCents - paidCents : 0n;
     setAmount(formatCentsBRL(remaining).replace("R$ ", ""));
-    setDate(new Date().toLocaleDateString("en-CA"));
+    setDate(todayISO());
     setPartial(false);
     setRealizeOpen(true);
   }
@@ -238,7 +243,12 @@ export function TransactionActions({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {canEdit && (
-              <DropdownMenuItem onSelect={() => setEditOpen(true)}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setEditSession((value) => value + 1);
+                  setEditOpen(true);
+                }}
+              >
                 <Pencil />
                 Editar
               </DropdownMenuItem>
@@ -253,12 +263,17 @@ export function TransactionActions({
                 </DropdownMenuItem>
               )}
             {isOpenStatus && (
-              <DropdownMenuItem onSelect={() => setPostponeOpen(true)}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setNewDueDate(row.dueDate ?? "");
+                  setPostponeOpen(true);
+                }}
+              >
                 <CalendarClock />
                 Adiar vencimento
               </DropdownMenuItem>
             )}
-            {kind === "expense" && isOpenStatus && (
+            {kind === "expense" && canDiscard && (
               <DropdownMenuItem
                 onSelect={() =>
                   run(
@@ -308,7 +323,7 @@ export function TransactionActions({
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
-            {isOpenStatus && (
+            {canDiscard && (
               <DropdownMenuItem
                 onSelect={() =>
                   run(
@@ -335,6 +350,7 @@ export function TransactionActions({
       {/* Editar lançamento previsto */}
       {canEdit && kind === "expense" && expenseCategories && accounts && (
         <ExpenseDialog
+          key={editSession}
           categories={expenseCategories}
           accounts={accounts}
           transaction={row}
@@ -344,6 +360,7 @@ export function TransactionActions({
       )}
       {canEdit && kind === "income" && incomeCategories && accounts && (
         <IncomeDialog
+          key={editSession}
           categories={incomeCategories}
           accounts={accounts}
           transaction={row}
@@ -353,6 +370,7 @@ export function TransactionActions({
       )}
       {canEdit && kind === "investment" && accounts && (
         <ContributionEditDialog
+          key={editSession}
           transaction={row}
           accounts={accounts}
           open={editOpen}

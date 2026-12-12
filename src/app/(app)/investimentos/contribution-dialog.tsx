@@ -6,10 +6,7 @@ import { toast } from "sonner";
 
 import { createContribution } from "@/server/investments/actions";
 import { parseMoneyInput } from "@/lib/finance/money";
-import {
-  RECURRENCE_LABELS,
-  type RecurrenceOption,
-} from "@/lib/finance/labels";
+import { RECURRENCE_LABELS, type RecurrenceOption } from "@/lib/finance/labels";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -30,6 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { todayISO } from "@/lib/finance/today";
 
 type Option = { id: string; name: string };
 
@@ -52,7 +50,7 @@ export function ContributionDialog({
     investmentId ?? ""
   );
   const [amount, setAmount] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayISO());
   const [accountId, setAccountId] = useState("");
   const [recurrence, setRecurrence] = useState<RecurrenceOption>("none");
   const [installmentCount, setInstallmentCount] = useState("");
@@ -82,7 +80,9 @@ export function ContributionDialog({
         accountId,
         realizedNow: recurrence === "none" ? realizedNow : false,
         recurrence,
-        installmentCount: installmentCount ? Number(installmentCount) : undefined,
+        installmentCount: installmentCount
+          ? Number(installmentCount)
+          : undefined,
       });
       if ("error" in result) {
         toast.error(result.error);
@@ -99,9 +99,7 @@ export function ContributionDialog({
     });
   }
 
-  const title = isLauncher
-    ? "Lançar aporte"
-    : `Aporte em “${investmentName}”`;
+  const title = isLauncher ? "Lançar aporte" : `Aporte em “${investmentName}”`;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -229,8 +227,8 @@ export function ContributionDialog({
 
         {recurrence === "installment" && (
           <p className="text-muted-foreground text-xs">
-            No parcelamento, o valor informado é o TOTAL; as parcelas mensais são
-            geradas automaticamente.
+            No parcelamento, o valor informado é o TOTAL; as parcelas mensais
+            são geradas automaticamente.
           </p>
         )}
 

@@ -52,3 +52,21 @@ export async function listMessages(
     createdAt: row.created_at,
   }));
 }
+
+// Rascunhos já confirmados (o id do rascunho é o id do lançamento).
+export async function listConfirmedDraftIds(
+  messages: NyloMessage[]
+): Promise<string[]> {
+  const ids = messages.flatMap((m) =>
+    [m.contentJson?.draft, ...(m.contentJson?.drafts ?? [])].flatMap((d) =>
+      d?.draftId ? [d.draftId] : []
+    )
+  );
+  if (ids.length === 0) return [];
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("transactions")
+    .select("id")
+    .in("id", ids);
+  return (data ?? []).map((row) => row.id);
+}

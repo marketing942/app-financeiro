@@ -26,12 +26,9 @@ import {
 import { MonthNav } from "@/components/month-nav";
 import { TransactionActions } from "@/components/transactions/transaction-actions";
 import { IncomeDialog } from "./income-dialog";
+import { currentMonthISO } from "@/lib/finance/today";
 
 export const metadata: Metadata = { title: "Receitas" };
-
-function currentMonth(): string {
-  return new Date().toISOString().slice(0, 7);
-}
 
 export default async function ReceitasPage({
   searchParams,
@@ -39,7 +36,7 @@ export default async function ReceitasPage({
   searchParams: Promise<{ mes?: string }>;
 }) {
   const { mes } = await searchParams;
-  const month = /^\d{4}-\d{2}$/.test(mes ?? "") ? mes! : currentMonth();
+  const month = /^\d{4}-\d{2}$/.test(mes ?? "") ? mes! : currentMonthISO();
 
   const { active } = await getActiveWorkspace();
   if (!active) return null;

@@ -20,7 +20,8 @@ export async function AnalysisView({
   workspaceId,
   de,
   ate,
-}: Period & { workspaceId: string }) {
+  canExport,
+}: Period & { workspaceId: string; canExport: boolean }) {
   const from = `${de}-01`;
   const to = `${ate}-01`;
   const [incomes, categories, series] = await Promise.all([
@@ -51,18 +52,22 @@ export async function AnalysisView({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap justify-end gap-2 print:hidden">
-        <Button size="sm" variant="outline" asChild>
-          <a href={csv("categorias")}>
-            <Download />
-            CSV categorias
-          </a>
-        </Button>
-        <Button size="sm" variant="outline" asChild>
-          <a href={csv("mensal")}>
-            <Download />
-            CSV mensal
-          </a>
-        </Button>
+        {canExport && (
+          <>
+            <Button size="sm" variant="outline" asChild>
+              <a href={csv("categorias")}>
+                <Download />
+                CSV categorias
+              </a>
+            </Button>
+            <Button size="sm" variant="outline" asChild>
+              <a href={csv("mensal")}>
+                <Download />
+                CSV mensal
+              </a>
+            </Button>
+          </>
+        )}
         <PrintButton />
         <Button size="sm" variant="outline" asChild>
           <Link href="/nylo">

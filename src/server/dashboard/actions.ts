@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
+import { currentMonthISO, todayISO } from "@/lib/finance/today";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
 
 const GENERIC_ERROR = "Não foi possível concluir a operação. Tente novamente.";
@@ -17,6 +18,9 @@ export async function refreshAlerts(): Promise<ActionResult> {
 
   const { error } = await supabase.rpc("recompute_alerts", {
     p_workspace: active.id,
+    // Os padrões do banco usariam o dia em UTC.
+    p_from: `${currentMonthISO()}-01`,
+    p_to: todayISO(),
   });
   if (error) return { error: GENERIC_ERROR };
 

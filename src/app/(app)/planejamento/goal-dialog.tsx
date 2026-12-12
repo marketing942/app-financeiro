@@ -31,6 +31,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { todayISO } from "@/lib/finance/today";
 
 const formSchema = z.object({
   name: z.string().trim().min(1, "Informe o nome.").max(100),
@@ -71,7 +72,7 @@ export function GoalDialog({
   open: openProp,
   onOpenChange,
 }: {
-  categories: Option[];
+  categories: (Option & { kind: "expense" | "income" })[];
   investments: Option[];
   liabilities: Option[];
   projects: Option[];
@@ -90,7 +91,7 @@ export function GoalDialog({
   const [serverError, setServerError] = useState<string>();
   const [isPending, startTransition] = useTransition();
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   const nextYear = `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`;
 
   const form = useForm<FormInput>({
@@ -108,7 +109,9 @@ export function GoalDialog({
   const relatedKind = RELATED_BY_TYPE[type];
   const relatedOptions =
     relatedKind === "category"
-      ? categories
+      ? categories.filter(
+          (c) => c.kind === (type === "income" ? "income" : "expense")
+        )
       : relatedKind === "investment"
         ? investments
         : relatedKind === "liability"

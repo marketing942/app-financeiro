@@ -19,4 +19,9 @@ describe("buildCsv", () => {
     expect(csv).toContain('"tem ""aspas"""');
     expect(csv).toContain('"tem\nquebra"');
   });
+
+  it("neutraliza fórmulas sem estragar números negativos", () => {
+    const csv = buildCsv(["a", "b"], [["=1+1", "-250.00"]]);
+    expect(csv).toContain("'=1+1;-250.00");
+  });
 });

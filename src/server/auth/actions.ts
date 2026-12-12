@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { safeInternalPath } from "@/lib/safe-path";
 import {
   loginSchema,
   recoverPasswordSchema,
@@ -65,12 +66,6 @@ function friendlyAuthError(message: string): string {
   return "Não foi possível concluir a operação. Tente novamente.";
 }
 
-// Apenas caminhos internos são destinos válidos pós-login.
-function safeInternalPath(path: string | undefined): string {
-  if (path && path.startsWith("/") && !path.startsWith("//")) return path;
-  return "/";
-}
-
 export async function signIn(
   input: LoginInput,
   nextPath?: string
@@ -106,11 +101,20 @@ export async function signIn(
   redirect(safeInternalPath(nextPath));
 }
 
-export async function signUp(input: SignUpInput): Promise<AuthActionResult> {
+export async function signUp(
+  input: SignUpInput,
+  nextPath?: string
+): Promise<AuthActionResult> {
   const parsed = signUpSchema.safeParse(input);
   if (!parsed.success) {
     return { error: "Dados inválidos. Revise os campos e tente novamente." };
   }
+
+  const next = safeInternalPath(nextPath);
+  const callback =
+    next === "/"
+      ? `${appUrl()}/auth/callback`
+      : `${appUrl()}/auth/callback?next=${encodeURIComponent(next)}`;
 
   const supabase = await createClient();
   const { error } = await supabase.auth.signUp({
@@ -118,7 +122,7 @@ export async function signUp(input: SignUpInput): Promise<AuthActionResult> {
     password: parsed.data.password,
     options: {
       data: { full_name: parsed.data.fullName },
-      emailRedirectTo: `${appUrl()}/auth/callback`,
+      emailRedirectTo: callback,
     },
   });
 

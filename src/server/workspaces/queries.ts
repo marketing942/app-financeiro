@@ -40,9 +40,17 @@ export const getUserWorkspaces = cache(async (): Promise<
   WorkspaceSummary[]
 > => {
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return [];
+
+  // O filtro por user_id é obrigatório: a RLS deixa um membro enxergar as
+  // linhas de todos os membros do espaço, inclusive a do proprietário.
   const { data, error } = await supabase
     .from("workspace_members")
     .select("role, permissions, status, workspace:workspaces(id, name)")
+    .eq("user_id", user.id)
     .eq("status", "active")
     .order("created_at", { ascending: true });
 

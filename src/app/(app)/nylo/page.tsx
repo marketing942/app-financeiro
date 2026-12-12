@@ -3,7 +3,12 @@ import Link from "next/link";
 import { MessageSquarePlus } from "lucide-react";
 
 import { getActiveWorkspace } from "@/server/workspaces/queries";
-import { listConversations, listMessages } from "@/server/nylo/queries";
+import {
+  listConfirmedDraftIds,
+  listConversations,
+  listMessages,
+} from "@/server/nylo/queries";
+import { getCategories } from "@/server/categories/queries";
 import { Button } from "@/components/ui/button";
 import { NyloChat } from "./nylo-chat";
 
@@ -23,6 +28,10 @@ export default async function NyloPage({
     c && conversations.some((conv) => conv.id === c) ? c : null;
   const messages = conversationId ? await listMessages(conversationId) : [];
   const configured = !!process.env.ANTHROPIC_API_KEY;
+  const [confirmedIds, categories] = await Promise.all([
+    listConfirmedDraftIds(messages),
+    getCategories(active.id),
+  ]);
 
   return (
     <div className="flex h-[calc(100dvh-8rem)] flex-col gap-4 lg:flex-row">
@@ -73,6 +82,10 @@ export default async function NyloPage({
           key={conversationId ?? "new"}
           conversationId={conversationId}
           initialMessages={messages}
+          confirmedIds={confirmedIds}
+          categories={categories
+            .filter((cat) => !cat.archivedAt)
+            .map((cat) => ({ id: cat.id, name: cat.name, kind: cat.kind }))}
         />
       </div>
     </div>

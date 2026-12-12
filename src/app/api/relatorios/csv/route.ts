@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
 import { getCategorySpend, getMonthlySeries } from "@/server/reports/queries";
 import { buildCsv } from "@/lib/reports/csv";
+import { resolvePermission } from "@/lib/permissions";
 
 export const runtime = "nodejs";
 
@@ -40,6 +41,13 @@ export async function GET(request: Request) {
   const { active } = await getActiveWorkspace();
   if (!active) {
     return NextResponse.json({ error: "Sem espaço ativo." }, { status: 403 });
+  }
+
+  if (!resolvePermission(active.role, active.permissions, "export_reports")) {
+    return NextResponse.json(
+      { error: "Você não tem permissão para exportar relatórios." },
+      { status: 403 }
+    );
   }
 
   const from = `${parsed.data.de}-01`;

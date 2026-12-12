@@ -46,10 +46,16 @@ async function requireOwnerContext() {
 
 export async function setActiveWorkspace(workspaceId: string): Promise<void> {
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return;
+
   const { data } = await supabase
     .from("workspace_members")
     .select("workspace_id")
     .eq("workspace_id", workspaceId)
+    .eq("user_id", user.id)
     .eq("status", "active")
     .maybeSingle();
 

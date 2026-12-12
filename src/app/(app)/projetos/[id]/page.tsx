@@ -12,6 +12,8 @@ import {
   listStages,
 } from "@/server/projects/queries";
 import { getAccounts } from "@/server/accounts/queries";
+import { listProjectTransactionRows } from "@/server/transactions/queries";
+import { TransactionActions } from "@/components/transactions/transaction-actions";
 import { resolvePermission } from "@/lib/permissions";
 import {
   PROJECT_TYPE_LABELS,
@@ -48,13 +50,14 @@ export default async function ProjetoDetailPage({
   const project = await getProject(active.id, id);
   if (!project) notFound();
 
-  const [financials, stages, costCategories, transactions, accounts] =
+  const [financials, stages, costCategories, transactions, accounts, rows] =
     await Promise.all([
       getProjectFinancials(active.id),
       listStages(active.id, id),
       listCostCategories(active.id, id),
       listProjectTransactions(active.id, id),
       getAccounts(active.id),
+      listProjectTransactionRows(active.id, id),
     ]);
 
   const fin = financials.get(id);
@@ -232,6 +235,11 @@ export default async function ProjetoDetailPage({
                     <th className="py-2 pr-4 font-medium">Descrição</th>
                     <th className="py-2 pr-4 font-medium">Categoria</th>
                     <th className="py-2 text-right font-medium">Valor</th>
+                    {canManage && (
+                      <th className="py-2 pl-2">
+                        <span className="sr-only">Ações</span>
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -262,6 +270,25 @@ export default async function ProjetoDetailPage({
                           ? " (previsto)"
                           : ""}
                       </td>
+                      {canManage && (
+                        <td className="py-1 pl-2">
+                          {rows[tx.id] && (
+                            <div className="flex justify-end">
+                              <TransactionActions
+                                row={rows[tx.id]!}
+                                kind={
+                                  tx.nature === "project_income"
+                                    ? "income"
+                                    : tx.nature === "investment_contribution"
+                                      ? "investment"
+                                      : "expense"
+                                }
+                                compact
+                              />
+                            </div>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

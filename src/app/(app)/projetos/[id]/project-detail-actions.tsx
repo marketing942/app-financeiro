@@ -41,6 +41,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { todayISO } from "@/lib/finance/today";
 
 type Option = { id: string; name: string };
 
@@ -266,7 +267,7 @@ export function ProjectTransactionDialog({
   const [kind, setKind] = useState<"cost" | "income" | "contribution">("cost");
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayISO());
   const [accountId, setAccountId] = useState("");
   const [costCategoryId, setCostCategoryId] = useState("");
   const [realizedNow, setRealizedNow] = useState(true);

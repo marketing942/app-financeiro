@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { todayISO } from "@/lib/finance/today";
 
 export function PayInvoice({
   cardId,
@@ -39,7 +40,7 @@ export function PayInvoice({
   const [isPending, startTransition] = useTransition();
 
   function openDialog() {
-    setDate(new Date().toLocaleDateString("en-CA"));
+    setDate(todayISO());
     setOpen(true);
   }
 

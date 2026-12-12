@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool, type PoolClient } from "pg";
 
-// Parciais sobrevivem a adiar, cancelar e reativar.
+// Parciais sobrevivem a adiar e reativar; cancelar é recusado.
 
 const databaseUrl = process.env.RLS_TEST_DATABASE_URL;
 const pool = databaseUrl ? new Pool({ connectionString: databaseUrl }) : null;
@@ -48,7 +48,7 @@ describe.skipIf(!databaseUrl)("Pagamentos parciais", () => {
     await pool?.end();
   });
 
-  it("adiar ou reativar despesa paga em parte preserva o status parcial", async () => {
+  it("despesa paga em parte segue parcial e não pode ser cancelada", async () => {
     await asOwner(async (c) => {
       const {
         rows: [tx],
@@ -66,12 +66,17 @@ describe.skipIf(!databaseUrl)("Pagamentos parciais", () => {
         [workspaceId, tx.id, userId]
       );
 
-      for (const status of ["planned", "canceled", "planned"]) {
-        await c.query(`update transactions set status = $1 where id = $2`, [
-          status,
+      await c.query(`update transactions set status = $1 where id = $2`, [
+        "planned",
+        tx.id,
+      ]);
+      await c.query("savepoint closing");
+      await expect(
+        c.query(`update transactions set status = 'canceled' where id = $1`, [
           tx.id,
-        ]);
-      }
+        ])
+      ).rejects.toThrow("has_payments");
+      await c.query("rollback to savepoint closing");
 
       const {
         rows: [after],

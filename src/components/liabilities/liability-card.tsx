@@ -42,27 +42,57 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { todayISO } from "@/lib/finance/today";
+import {
+  EXPENSE_STATUS_LABELS,
+  STATUS_BADGE_VARIANTS,
+} from "@/lib/finance/labels";
+import { TransactionActions } from "@/components/transactions/transaction-actions";
+import type { TransactionRow } from "@/server/transactions/queries";
 
 type Option = { id: string; name: string };
+
+const COLLAPSED_COUNT = 3;
 
 export function LiabilityCard({
   liability,
   accounts,
+  payments,
 }: {
   liability: Liability;
   accounts: Option[];
+  payments: TransactionRow[];
 }) {
   const [payOpen, setPayOpen] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
   const [amount, setAmount] = useState(
     liability.installmentAmount?.replace(".", ",") ?? ""
   );
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayISO());
   const [accountId, setAccountId] = useState("");
   const [realizedNow, setRealizedNow] = useState(true);
   const [extra, setExtra] = useState("");
   const [simulation, setSimulation] = useState<PayoffSimulation | null>(null);
   const [isPending, startTransition] = useTransition();
+  const [showAll, setShowAll] = useState(false);
+
+  const openPayments = payments.filter((p) =>
+    ["planned", "pending", "overdue", "partially_realized"].includes(p.status)
+  );
+  const hasSchedule = openPayments.some((p) => p.seriesId);
+  const visiblePayments = showAll
+    ? payments
+    : openPayments.slice(0, COLLAPSED_COUNT);
+
+  // Sempre reabre com a data de hoje; com cronograma, o valor é livre porque
+  // este pagamento é extra (as parcelas são pagas na lista).
+  function openPay() {
+    setAmount(
+      hasSchedule ? "" : (liability.installmentAmount?.replace(".", ",") ?? "")
+    );
+    setDate(todayISO());
+    setPayOpen(true);
+  }
 
   const original = decimalToCents(liability.originalAmount);
   const paid = decimalToCents(liability.paidAmount);
@@ -161,15 +191,70 @@ export function LiabilityCard({
           </>
         )}
 
+        {payments.length > 0 && (
+          <div className="flex flex-col gap-1 border-t pt-2">
+            {visiblePayments.length > 0 && (
+              <ul
+                aria-label={`Parcelas e pagamentos de ${liability.name}`}
+                className="flex flex-col divide-y"
+              >
+                {visiblePayments.map((payment) => (
+                  <li
+                    key={payment.id}
+                    className="flex items-center gap-2 py-1.5 text-sm"
+                  >
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate tabular-nums">
+                        {formatDateBR(payment.dueDate)}
+                        {payment.installmentNumber
+                          ? ` · parcela ${payment.installmentNumber}/${payment.installmentCount}`
+                          : ""}
+                      </span>
+                      <Badge
+                        variant={STATUS_BADGE_VARIANTS[payment.status]}
+                        className="w-fit"
+                      >
+                        {EXPENSE_STATUS_LABELS[payment.status]}
+                      </Badge>
+                    </div>
+                    <span className="font-medium tabular-nums">
+                      {formatBRL(
+                        payment.status === "realized"
+                          ? (payment.actualAmount ?? "0")
+                          : (payment.plannedAmount ?? "0")
+                      )}
+                    </span>
+                    <TransactionActions
+                      row={payment}
+                      kind="expense"
+                      accounts={accounts}
+                      compact
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(showAll || payments.length > visiblePayments.length) && (
+              <Button
+                size="sm"
+                variant="link"
+                className="w-fit px-0"
+                aria-expanded={showAll}
+                onClick={() => setShowAll((value) => !value)}
+              >
+                {showAll
+                  ? "Ver só as próximas"
+                  : `Ver todas (${payments.length})`}
+              </Button>
+            )}
+          </div>
+        )}
+
         {isOpen && (
           <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setPayOpen(true)}
-            >
+            <Button size="sm" variant="outline" onClick={openPay}>
               <HandCoins />
-              Pagar / amortizar
+              {hasSchedule ? "Pagamento extra" : "Pagar / amortizar"}
             </Button>
             <Button
               size="sm"
@@ -193,6 +278,8 @@ export function LiabilityCard({
             <DialogDescription>
               Reduz o caixa e o saldo devedor — o valor dos bens vinculados não
               muda.
+              {hasSchedule &&
+                " Para pagar uma parcela do mês, use o botão Pagar na lista de parcelas; este é um valor extra."}
             </DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

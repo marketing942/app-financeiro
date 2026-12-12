@@ -36,8 +36,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { todayISO } from "@/lib/finance/today";
 
 type Option = { id: string; name: string };
+
+const GROSS_FIELDS = [
+  "grossPlanned",
+  "taxPlanned",
+  "socialSecurityPlanned",
+  "feePlanned",
+  "commissionPlanned",
+  "otherDeductionsPlanned",
+] as const;
 
 function toInputMoney(value: string | null | undefined): string {
   return value ? value.replace(".", ",") : "";
@@ -100,7 +110,7 @@ export function IncomeDialog({
       otherDeductionsPlanned: usesGross
         ? toInputMoney(transaction?.otherDeductionsPlanned)
         : "",
-      dueDate: transaction?.dueDate ?? new Date().toISOString().slice(0, 10),
+      dueDate: transaction?.dueDate ?? todayISO(),
       recurrence: "none",
       note: transaction?.note ?? "",
     },
@@ -265,7 +275,10 @@ export function IncomeDialog({
             <button
               type="button"
               className="text-primary flex items-center gap-1 self-start text-xs underline-offset-4 hover:underline"
-              onClick={() => setShowDeductions(true)}
+              onClick={() => {
+                setShowDeductions(true);
+                if (recurrence === "installment") setRecurrence("none");
+              }}
             >
               <ChevronDown className="size-3" />
               Detalhar bruto e descontos (impostos, previdência, taxas…)
@@ -334,7 +347,10 @@ export function IncomeDialog({
             <button
               type="button"
               className="text-muted-foreground self-start text-xs underline-offset-4 hover:underline"
-              onClick={() => setShowDeductions(false)}
+              onClick={() => {
+                setShowDeductions(false);
+                for (const field of GROSS_FIELDS) form.setValue(field, "");
+              }}
             >
               Voltar para valor líquido simples
             </button>
@@ -354,13 +370,15 @@ export function IncomeDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {(Object.keys(RECURRENCE_LABELS) as RecurrenceOption[]).map(
-                      (value) => (
+                    {(Object.keys(RECURRENCE_LABELS) as RecurrenceOption[])
+                      .filter(
+                        (value) => !showDeductions || value !== "installment"
+                      )
+                      .map((value) => (
                         <SelectItem key={value} value={value}>
                           {RECURRENCE_LABELS[value]}
                         </SelectItem>
-                      )
-                    )}
+                      ))}
                   </SelectContent>
                 </Select>
               </div>

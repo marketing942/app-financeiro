@@ -47,14 +47,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { todayISO } from "@/lib/finance/today";
 
 export type CategoryOption = { id: string; name: string };
 export type Option = { id: string; name: string };
-
-// Data local do navegador em yyyy-MM-dd (toISOString viraria o dia à noite).
-function today(): string {
-  return new Date().toLocaleDateString("en-CA");
-}
 
 // Modo texto (comma) para os campos monetários prefilados na edição.
 function toInputMoney(value: string | null | undefined): string {
@@ -101,7 +97,7 @@ export function ExpenseDialog({
   );
   const [showPayment, setShowPayment] = useState(false);
   const [paid, setPaid] = useState(false);
-  const [paidDate, setPaidDate] = useState(today);
+  const [paidDate, setPaidDate] = useState(todayISO);
   const [method, setMethod] = useState<string>(draft?.cardId ? "credit" : "");
   const [cardId, setCardId] = useState<string>(draft?.cardId ?? "");
   const [pixKeyType, setPixKeyType] = useState<string>("");
@@ -117,7 +113,7 @@ export function ExpenseDialog({
       plannedAmount: toInputMoney(
         transaction?.plannedAmount ?? draft?.plannedAmount
       ),
-      dueDate: transaction?.dueDate ?? draft?.dueDate ?? today(),
+      dueDate: transaction?.dueDate ?? draft?.dueDate ?? todayISO(),
       recurrence: "none",
       installmentCount: draft?.installmentCount ?? undefined,
       paymentInstruction: {},
@@ -170,6 +166,11 @@ export function ExpenseDialog({
             accountId,
             recurrence,
             cardId: card?.id ?? "",
+            // Vale quando a série antiga não tinha instrução de pagamento.
+            paymentInstruction:
+              !card && method
+                ? { method: method as PaymentMethodKind }
+                : undefined,
           })
         : isEdit
           ? await updateExpense({
@@ -221,7 +222,7 @@ export function ExpenseDialog({
           setCardId("");
           setPixKeyType("");
           setPaid(false);
-          setPaidDate(today());
+          setPaidDate(todayISO());
         }
       }
     });

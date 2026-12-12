@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { resolvePermission } from "@/lib/permissions";
 import { nonNegativeMoneySchema } from "@/lib/validation/finance";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
+import { todayISO } from "@/lib/finance/today";
 
 const GENERIC_ERROR = "Não foi possível concluir a operação. Tente novamente.";
 
@@ -32,7 +33,16 @@ const assetSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional()
     .or(z.literal("")),
-  ownershipPercent: z.coerce.number().min(0.01).max(100).default(100),
+  ownershipPercent: z
+    .preprocess(
+      (value) =>
+        typeof value === "string" ? value.trim().replace(",", ".") : value,
+      z.coerce
+        .number("Informe uma participação válida.")
+        .min(0.01, "Participação deve ser maior que zero.")
+        .max(100, "Participação não pode passar de 100%.")
+    )
+    .default(100),
   liabilityId: z.string().uuid().optional().or(z.literal("")),
   note: z.string().trim().max(500).optional().or(z.literal("")),
 });
@@ -226,7 +236,7 @@ export async function takeSnapshot(): Promise<ActionResult> {
 
   const { error } = await ctx.supabase.rpc("create_net_worth_snapshot", {
     p_workspace: ctx.workspace.id,
-    p_date: new Date().toISOString().slice(0, 10),
+    p_date: todayISO(),
   });
 
   if (error) return { error: GENERIC_ERROR };

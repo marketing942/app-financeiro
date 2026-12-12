@@ -17,7 +17,11 @@ import { listTransactionsByMonth } from "@/server/transactions/queries";
 import { createClient } from "@/lib/supabase/server";
 import { resolvePermission } from "@/lib/permissions";
 import { decimalToCents, formatBRL } from "@/lib/finance/money";
-import { EXPENSE_STATUS_LABELS, formatDateBR, STATUS_BADGE_VARIANTS } from "@/lib/finance/labels";
+import {
+  EXPENSE_STATUS_LABELS,
+  formatDateBR,
+  STATUS_BADGE_VARIANTS,
+} from "@/lib/finance/labels";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -34,6 +38,7 @@ import { ContributionDialog } from "./contribution-dialog";
 import { YieldDialog } from "./yield-dialog";
 import { YieldDeleteButton } from "./yield-delete-button";
 import { ReserveCard } from "./reserve-card";
+import { currentMonthISO } from "@/lib/finance/today";
 
 export const metadata: Metadata = { title: "Investimentos" };
 
@@ -44,17 +49,13 @@ const GROUP_ORDER: InvestmentGroup[] = [
   "future_projects",
 ];
 
-function currentMonth(): string {
-  return new Date().toISOString().slice(0, 7);
-}
-
 export default async function InvestimentosPage({
   searchParams,
 }: {
   searchParams: Promise<{ mes?: string }>;
 }) {
   const { mes } = await searchParams;
-  const month = /^\d{4}-\d{2}$/.test(mes ?? "") ? mes! : currentMonth();
+  const month = /^\d{4}-\d{2}$/.test(mes ?? "") ? mes! : currentMonthISO();
 
   const { active } = await getActiveWorkspace();
   if (!active) return null;
@@ -311,7 +312,10 @@ export default async function InvestimentosPage({
       </section>
 
       {yields.length > 0 && (
-        <section aria-label="Rendimentos do mês" className="flex flex-col gap-2">
+        <section
+          aria-label="Rendimentos do mês"
+          className="flex flex-col gap-2"
+        >
           <h2 className="text-sm font-semibold">Rendimentos do mês</h2>
           <div className="flex flex-col gap-2">
             {yields.map((y) => {

@@ -237,3 +237,49 @@ usa duas escritas (se a segunda falhar, basta quitar de novo com valor 0).
 Pendências reais: editar uma despesa não troca o cartão; não há tela de
 fatura detalhada (só o resumo e o pagamento em lote); fluxo logado não testado.
 
+
+## Auditoria geral (2026-12-12)
+
+Acesso e segurança
+
+- Membros eram tratados com o papel do proprietário: as consultas de espaço
+  ativo não filtravam por usuário.
+- Referências a registros de outro espaço são recusadas no banco; visões ficam
+  somente leitura; funções de escrita não rodam sem sessão (migração 0025).
+- Removido o endpoint de diagnóstico da Nylo; erros internos não vão mais para
+  o cliente; CSV neutraliza fórmulas e exige `export_reports`; redirecionamento
+  pós-login recusa endereços disfarçados.
+
+Regras financeiras
+
+- "Hoje" e "mês atual" usam America/Recife (antes UTC).
+- Valor já pago não some mais ao cancelar ou marcar "sem demanda"; só
+  lançamentos em aberto aceitam pagamento, edição e adiamento.
+- Parcelas de dívidas passam a aparecer no cartão da dívida (antes não havia
+  onde dar baixa); custos, aportes e receitas de projeto ganharam ações.
+- Próximos pagamentos ignoram receitas e mostram o restante; adiar tira o
+  atraso; séries no dia 31 não "escorregam" para o dia 28.
+- Excluir investimento/projeto encerra a programação em aberto.
+- Receita parcelada não aceita bruto/descontos (multiplicava o total).
+- Edições reabrem com os valores atuais (investimento sobrescrevia o saldo).
+
+Nylo e demais
+
+- Rascunho confirmado não pode ser lançado duas vezes, respeita o espaço de
+  origem e permite escolher a categoria; limite diário vale por usuário.
+- Metas filtram categorias pelo tipo; aquisição sem investimento escolhido soma
+  todos; alertas críticos aparecem primeiro; convite sobrevive ao cadastro.
+
+Validação: lint, typecheck, 56 unitários, build, 94 testes de banco e 60 E2E.
+
+Pendências reais:
+
+- Migração 0025 aplicada no Supabase de produção em 2026-12-12.
+- Fluxos logados não foram exercitados contra um Supabase real.
+- Saldo da dívida = original − pago: com juros, a dívida aparece quitada antes
+  das últimas parcelas (decisão de regra pendente).
+- Quitação antecipada avulsa não encerra as parcelas programadas.
+- Sem tela para editar/excluir dívida ou bem, nem para definir limites por
+  categoria; `month_start_day` não é usado; patrimônio líquido não inclui o
+  saldo das contas nem dos investimentos.
+- Cadastro é público; o limite mensal da Nylo não é atômico.

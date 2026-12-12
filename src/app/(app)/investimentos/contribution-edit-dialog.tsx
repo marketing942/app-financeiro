@@ -25,6 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { todayISO } from "@/lib/finance/today";
 
 type Option = { id: string; name: string };
 
@@ -42,9 +43,7 @@ export function ContributionEditDialog({
   const [amount, setAmount] = useState(
     (transaction.plannedAmount ?? "0").replace(".", ",")
   );
-  const [date, setDate] = useState(
-    transaction.dueDate ?? new Date().toISOString().slice(0, 10)
-  );
+  const [date, setDate] = useState(transaction.dueDate ?? todayISO());
   const [accountId, setAccountId] = useState(transaction.accountId ?? "");
   const [isPending, startTransition] = useTransition();
 

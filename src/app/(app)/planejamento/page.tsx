@@ -41,7 +41,7 @@ export default async function PlanejamentoPage() {
   // Opções de vínculo reutilizadas na criação e na edição de metas.
   const categoryOptions = categories
     .filter((c) => !c.archivedAt)
-    .map((c) => ({ id: c.id, name: c.name }));
+    .map((c) => ({ id: c.id, name: c.name, kind: c.kind }));
   const investmentOptions = investments
     .filter((i) => !i.archivedAt)
     .map((i) => ({ id: i.id, name: i.name }));

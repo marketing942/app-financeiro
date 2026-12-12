@@ -104,6 +104,7 @@ export async function createLiability(input: unknown): Promise<ActionResult> {
   if (error || !liability) return { error: GENERIC_ERROR };
 
   // Cronograma de parcelas: série installment de debt_payment.
+  let scheduleFailed = false;
   if (
     d.createSchedule &&
     d.installmentCount &&
@@ -132,13 +133,18 @@ export async function createLiability(input: unknown): Promise<ActionResult> {
       .select("id")
       .single();
 
+    scheduleFailed = !series;
     if (series) {
       const horizon = new Date(`${d.firstDueDate}T12:00:00Z`);
       horizon.setUTCMonth(horizon.getUTCMonth() + d.installmentCount);
-      await ctx.supabase.rpc("generate_series_transactions", {
-        p_series_id: series.id,
-        p_until: horizon.toISOString().slice(0, 10),
-      });
+      const { error: genError } = await ctx.supabase.rpc(
+        "generate_series_transactions",
+        {
+          p_series_id: series.id,
+          p_until: horizon.toISOString().slice(0, 10),
+        }
+      );
+      scheduleFailed = !!genError;
     }
   }
 
@@ -152,6 +158,12 @@ export async function createLiability(input: unknown): Promise<ActionResult> {
   });
 
   revalidateAll();
+  if (scheduleFailed) {
+    return {
+      error:
+        "A dívida foi salva, mas as parcelas não foram geradas. Não cadastre de novo: atualize a página e registre os pagamentos no cartão da dívida.",
+    };
+  }
   return { success: true };
 }
 

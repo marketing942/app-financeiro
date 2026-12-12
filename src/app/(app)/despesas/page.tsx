@@ -24,12 +24,9 @@ import { ExpenseDialog } from "./expense-dialog";
 import { ExpenseRow } from "./expense-row";
 import { ExpenseSearch } from "./expense-search";
 import { PayInvoice, ReopenInvoice } from "./pay-invoice";
+import { currentMonthISO } from "@/lib/finance/today";
 
 export const metadata: Metadata = { title: "Despesas" };
-
-function currentMonth(): string {
-  return new Date().toISOString().slice(0, 7);
-}
 
 // Sem acento e sem diferença de maiúsculas.
 function normalize(text: string): string {
@@ -54,7 +51,7 @@ export default async function DespesasPage({
 }) {
   const { mes, q } = await searchParams;
   const query = (q ?? "").trim().slice(0, 80);
-  const month = /^\d{4}-\d{2}$/.test(mes ?? "") ? mes! : currentMonth();
+  const month = /^\d{4}-\d{2}$/.test(mes ?? "") ? mes! : currentMonthISO();
 
   const { active } = await getActiveWorkspace();
   if (!active) return null;

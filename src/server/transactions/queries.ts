@@ -115,6 +115,49 @@ export async function listTransactionsByMonth(
   return (data as unknown as RawRow[]).map(mapRow);
 }
 
+// Parcelas e pagamentos de cada dívida, para pagar e reabrir direto no
+// cartão da dívida (eles não aparecem na aba de despesas).
+export async function listDebtPayments(
+  workspaceId: string
+): Promise<Record<string, TransactionRow[]>> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("transactions")
+    .select(`liability_id, ${SELECT_COLUMNS}`)
+    .eq("workspace_id", workspaceId)
+    .eq("nature", "debt_payment")
+    .not("liability_id", "is", null)
+    .order("due_date", { ascending: true, nullsFirst: false })
+    .order("created_at", { ascending: true });
+
+  const byLiability: Record<string, TransactionRow[]> = {};
+  if (error || !data) return byLiability;
+  for (const row of data as unknown as (RawRow & { liability_id: string })[]) {
+    (byLiability[row.liability_id] ??= []).push(mapRow(row));
+  }
+  return byLiability;
+}
+
+// Custos, aportes e receitas de um projeto, indexados por id para as ações.
+export async function listProjectTransactionRows(
+  workspaceId: string,
+  projectId: string
+): Promise<Record<string, TransactionRow>> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("transactions")
+    .select(SELECT_COLUMNS)
+    .eq("workspace_id", workspaceId)
+    .eq("project_id", projectId);
+
+  return Object.fromEntries(
+    ((data ?? []) as unknown as RawRow[]).map((row) => {
+      const mapped = mapRow(row);
+      return [mapped.id, mapped];
+    })
+  );
+}
+
 export type IncomeStatement = {
   grossPlanned: string;
   deductionsPlanned: string;

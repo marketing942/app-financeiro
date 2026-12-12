@@ -4,6 +4,7 @@ import { Landmark } from "lucide-react";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
 import { listLiabilities } from "@/server/liabilities/queries";
 import { getAccounts } from "@/server/accounts/queries";
+import { listDebtPayments } from "@/server/transactions/queries";
 import { resolvePermission } from "@/lib/permissions";
 import { decimalToCents, formatCentsBRL } from "@/lib/finance/money";
 import {
@@ -22,9 +23,10 @@ export default async function DividasPage() {
   const { active } = await getActiveWorkspace();
   if (!active) return null;
 
-  const [liabilities, accounts] = await Promise.all([
+  const [liabilities, accounts, payments] = await Promise.all([
     listLiabilities(active.id),
     getAccounts(active.id),
+    listDebtPayments(active.id),
   ]);
 
   const canManage = resolvePermission(
@@ -109,6 +111,7 @@ export default async function DividasPage() {
                 key={liability.id}
                 liability={liability}
                 accounts={accountOptions}
+                payments={payments[liability.id] ?? []}
               />
             ))}
           </section>
@@ -125,6 +128,7 @@ export default async function DividasPage() {
                   key={liability.id}
                   liability={liability}
                   accounts={accountOptions}
+                  payments={payments[liability.id] ?? []}
                 />
               ))}
             </section>

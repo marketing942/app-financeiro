@@ -142,7 +142,13 @@ export const createIncomeSchema = z
   .refine(
     (data) => data.recurrence !== "installment" || !!data.installmentCount,
     { message: "Informe o número de parcelas.", path: ["installmentCount"] }
-  );
+  )
+  // Cada parcela repetiria o bruto inteiro, multiplicando o total.
+  .refine((data) => data.recurrence !== "installment" || !data.grossPlanned, {
+    message:
+      "Receita parcelada aceita só o valor líquido total. Volte para o líquido simples.",
+    path: ["plannedAmount"],
+  });
 
 // Edição de lançamento previsto: só os campos essenciais (sem recorrência,
 // parcelamento ou instrução de pagamento — esses seguem seus próprios fluxos).

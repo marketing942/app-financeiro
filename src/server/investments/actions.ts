@@ -153,14 +153,19 @@ export async function updateInvestment(input: unknown): Promise<ActionResult> {
   if (error || !data) return { error: GENERIC_ERROR };
 
   // Ajuste do valor atual real (resgate/rendimento) — só quando mudou.
-  if (d.currentValue && Number(d.currentValue) !== Number(data.current_balance)) {
+  if (
+    d.currentValue &&
+    Number(d.currentValue) !== Number(data.current_balance)
+  ) {
     const { data: ok, error: balError } = await ctx.supabase.rpc(
       "set_investment_balance",
       { p_investment: d.investmentId, p_value: d.currentValue }
     );
     if (balError || !ok) {
       if (balError?.message.includes("not_authorized")) {
-        return { error: "Você não tem permissão para gerenciar investimentos." };
+        return {
+          error: "Você não tem permissão para gerenciar investimentos.",
+        };
       }
       return { error: GENERIC_ERROR };
     }
@@ -225,9 +230,7 @@ export async function setInvestmentArchived(
 
 // Exclusão lógica do investimento (preserva histórico de aportes; regra 9).
 export async function deleteInvestment(input: unknown): Promise<ActionResult> {
-  const parsed = z
-    .object({ investmentId: z.string().uuid() })
-    .safeParse(input);
+  const parsed = z.object({ investmentId: z.string().uuid() }).safeParse(input);
   if (!parsed.success) return { error: GENERIC_ERROR };
   const ctx = await requireContext();
   if (
@@ -312,10 +315,21 @@ export async function createContribution(
     horizon.setUTCMonth(
       horizon.getUTCMonth() + (isInstallment ? (d.installmentCount ?? 1) : 12)
     );
-    await ctx.supabase.rpc("generate_series_transactions", {
-      p_series_id: series.id,
-      p_until: horizon.toISOString().slice(0, 10),
-    });
+    const { error: genError } = await ctx.supabase.rpc(
+      "generate_series_transactions",
+      {
+        p_series_id: series.id,
+        p_until: horizon.toISOString().slice(0, 10),
+      }
+    );
+    if (genError) {
+      // Sem os lançamentos a programação não serve: desfaz para o usuário
+      // poder tentar de novo sem duplicar.
+      await ctx.supabase.rpc("remove_series_for_rebuild", {
+        p_series_id: series.id,
+      });
+      return { error: GENERIC_ERROR };
+    }
   } else {
     const { error } = await ctx.supabase.from("transactions").insert({
       workspace_id: ctx.workspace.id,

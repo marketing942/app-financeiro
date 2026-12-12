@@ -5,13 +5,13 @@ import { useRouter } from "next/navigation";
 import { Loader2, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
-import type { NyloStructuredContent } from "@/lib/ai/schemas";
+import { mergeStructured, type NyloStructuredContent } from "@/lib/ai/schemas";
 import type { NyloMessage } from "@/server/nylo/queries";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NyloChart } from "./nylo-chart";
-import { DraftCard } from "./draft-card";
+import { DraftCard, type DraftCategory } from "./draft-card";
 
 const SUGGESTIONS = [
   "Como foi meu mês até agora?",
@@ -27,7 +27,19 @@ type LiveMessage = {
   contentJson: NyloStructuredContent | null;
 };
 
-function StructuredBlocks({ blocks }: { blocks: NyloStructuredContent }) {
+function StructuredBlocks({
+  blocks,
+  categories,
+  confirmedIds,
+}: {
+  blocks: NyloStructuredContent;
+  categories: DraftCategory[];
+  confirmedIds: string[];
+}) {
+  const drafts = [
+    ...(blocks.draft ? [blocks.draft] : []),
+    ...(blocks.drafts ?? []),
+  ];
   return (
     <div className="flex flex-col gap-3">
       {blocks.chart && <NyloChart chart={blocks.chart} />}
@@ -61,7 +73,16 @@ function StructuredBlocks({ blocks }: { blocks: NyloStructuredContent }) {
           </table>
         </div>
       )}
-      {blocks.draft && <DraftCard draft={blocks.draft} />}
+      {drafts.map((draft, index) => (
+        <DraftCard
+          key={draft.draftId ?? index}
+          draft={draft}
+          categories={categories}
+          alreadyConfirmed={
+            !!draft.draftId && confirmedIds.includes(draft.draftId)
+          }
+        />
+      ))}
       {blocks.marketDisclaimer && (
         <p className="text-muted-foreground rounded-lg border border-dashed p-2 text-xs">
           Conteúdo educacional sobre mercado financeiro: não é recomendação de
@@ -77,9 +98,13 @@ function StructuredBlocks({ blocks }: { blocks: NyloStructuredContent }) {
 export function NyloChat({
   conversationId,
   initialMessages,
+  categories,
+  confirmedIds,
 }: {
   conversationId: string | null;
   initialMessages: NyloMessage[];
+  categories: DraftCategory[];
+  confirmedIds: string[];
 }) {
   const router = useRouter();
   const [messages, setMessages] = useState<LiveMessage[]>(
@@ -163,7 +188,7 @@ export function NyloChat({
               const last = next[next.length - 1];
               next[next.length - 1] = {
                 ...last,
-                contentJson: { ...last.contentJson, ...event.payload },
+                contentJson: mergeStructured(last.contentJson, event.payload!),
               };
               return next;
             });
@@ -252,7 +277,11 @@ export function NyloChat({
                   )
                 )}
                 {message.contentJson && (
-                  <StructuredBlocks blocks={message.contentJson} />
+                  <StructuredBlocks
+                    blocks={message.contentJson}
+                    categories={categories}
+                    confirmedIds={confirmedIds}
+                  />
                 )}
               </>
             )}

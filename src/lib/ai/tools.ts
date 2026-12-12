@@ -478,7 +478,7 @@ export const NYLO_TOOLS: ToolDefinition[] = [
     description:
       "Monta um RASCUNHO estruturado de lançamento para o usuário revisar e confirmar manualmente. NUNCA grava nada — sem confirmação humana, nada acontece.",
     schema: draftTransactionSchema,
-    async execute(_ctx, raw) {
+    async execute(ctx, raw) {
       const draft = draftTransactionSchema.parse(raw);
       return {
         data: {
@@ -487,7 +487,13 @@ export const NYLO_TOOLS: ToolDefinition[] = [
             "Rascunho criado. O usuário precisa revisar e confirmar no formulário para o lançamento existir.",
         },
         summary: `Rascunho: ${draft.description} (${draft.amount})`,
-        structured: { draft },
+        structured: {
+          draft: {
+            ...draft,
+            draftId: crypto.randomUUID(),
+            workspaceId: ctx.workspaceId,
+          },
+        },
       };
     },
   },
@@ -569,8 +575,10 @@ async function buildChart(
       .from("net_worth_snapshots")
       .select("snapshot_date, gross_worth, total_liabilities, net_worth")
       .eq("workspace_id", ctx.workspaceId)
-      .order("snapshot_date", { ascending: true })
+      .order("snapshot_date", { ascending: false })
       .limit(24);
+    // Os 24 mais recentes, desenhados do mais antigo para o mais novo.
+    snapshots?.reverse();
     return {
       kind,
       title: title ?? "Evolução do patrimônio",

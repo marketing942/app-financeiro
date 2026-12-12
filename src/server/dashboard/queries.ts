@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { getNetWorth } from "@/server/assets/queries";
 import type { ChartPayload } from "@/lib/ai/schemas";
+import { currentMonthISO } from "@/lib/finance/today";
 
 export type DashboardSummary = {
   netIncomePlanned: string;
@@ -123,10 +124,19 @@ export async function listAlerts(
     )
     .eq("workspace_id", workspaceId)
     .is("resolved_at", null)
-    .order("severity", { ascending: false })
     .order("created_at", { ascending: false })
-    .limit(limit);
-  return (data ?? []).map((row) => ({
+    .limit(200);
+  // A ordem do enum no banco poria "success" acima de "critical".
+  const rank: Record<string, number> = {
+    critical: 0,
+    attention: 1,
+    info: 2,
+    success: 3,
+  };
+  const sorted = [...(data ?? [])].sort(
+    (a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9)
+  );
+  return sorted.slice(0, limit).map((row) => ({
     id: row.id,
     ruleKey: row.rule_key,
     severity: row.severity as Alert["severity"],
@@ -186,7 +196,7 @@ export async function getWealthEvolutionChart(
   }));
 
   if (current) {
-    const label = new Date().toISOString().slice(0, 7);
+    const label = currentMonthISO();
     const point = {
       label,
       values: {

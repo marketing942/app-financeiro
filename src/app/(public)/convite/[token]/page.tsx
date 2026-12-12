@@ -100,7 +100,9 @@ export default async function ConvitePage({
               </Link>
             </Button>
             <Button asChild variant="outline">
-              <Link href="/cadastro">Criar conta</Link>
+              <Link href={`/cadastro?next=${encodeURIComponent(invitePath)}`}>
+                Criar conta
+              </Link>
             </Button>
           </>
         )}

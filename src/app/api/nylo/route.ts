@@ -15,7 +15,8 @@ import {
   checkRateLimit,
   NYLO_CONVERSATION_MESSAGE_LIMIT,
 } from "@/lib/ai/rate-limit";
-import type { NyloStructuredContent } from "@/lib/ai/schemas";
+import { mergeStructured, type NyloStructuredContent } from "@/lib/ai/schemas";
+import { todayISO } from "@/lib/finance/today";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -42,10 +43,8 @@ function sse(payload: unknown): string {
 }
 
 function currentMonthRange(): { from: string; to: string } {
-  const now = new Date();
-  const from = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
-  const to = now.toISOString().slice(0, 10);
-  return { from, to };
+  const to = todayISO();
+  return { from: `${to.slice(0, 7)}-01`, to };
 }
 
 export async function POST(request: Request) {
@@ -106,6 +105,8 @@ export async function POST(request: Request) {
       .from("ai_conversations")
       .select("id")
       .eq("id", conversationId)
+      // A conversa pertence a um espaço: não misturar dados de outro.
+      .eq("workspace_id", active.id)
       .maybeSingle();
     if (!conv) {
       return NextResponse.json(
@@ -180,7 +181,7 @@ export async function POST(request: Request) {
     role: active.role,
     periodFrom: toolCtx.periodFrom,
     periodTo: toolCtx.periodTo,
-    today: new Date().toISOString().slice(0, 10),
+    today: todayISO(),
   })}`;
 
   const tools: Anthropic.Tool[] = NYLO_TOOLS.map((tool) => ({
@@ -202,15 +203,22 @@ export async function POST(request: Request) {
   ];
 
   const encoder = new TextEncoder();
-  const structuredBlocks: NyloStructuredContent = {};
+  let structuredBlocks: NyloStructuredContent = {};
   let fullText = "";
   let inputTokens = 0;
   let outputTokens = 0;
 
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (payload: unknown) =>
-        controller.enqueue(encoder.encode(sse(payload)));
+      // Se o navegador desconectar, `enqueue` lança: a resposta continua
+      // sendo gerada, salva e CONTADA no limite de uso.
+      const send = (payload: unknown) => {
+        try {
+          controller.enqueue(encoder.encode(sse(payload)));
+        } catch {
+          // conexão encerrada pelo cliente
+        }
+      };
 
       try {
         send({ type: "conversation", conversationId });
@@ -271,7 +279,10 @@ export async function POST(request: Request) {
                 summary = result.summary;
                 output = JSON.stringify(result.data);
                 if (result.structured) {
-                  Object.assign(structuredBlocks, result.structured);
+                  structuredBlocks = mergeStructured(
+                    structuredBlocks,
+                    result.structured
+                  );
                   send({ type: "structured", payload: result.structured });
                 }
               } catch {
@@ -316,6 +327,27 @@ export async function POST(request: Request) {
           token_count: outputTokens,
         });
 
+        send({ type: "done" });
+      } catch (error) {
+        // Loga o erro real (aparece nos logs da Vercel) e devolve uma
+        // mensagem específica para as falhas de configuração comuns.
+        console.error("[nylo] falha ao gerar resposta:", error);
+        // Detalhes internos ficam no log; a tela só recebe o que o dono do
+        // sistema consegue resolver (configuração), sem mensagens cruas.
+        let message = "A Nylo encontrou um problema. Tente novamente.";
+        if (error instanceof Anthropic.APIError) {
+          if (error.status === 401) {
+            message =
+              "Chave da Anthropic inválida. Verifique ANTHROPIC_API_KEY no servidor.";
+          } else if (error.status === 404) {
+            message = `Modelo de IA "${model}" não encontrado. Ajuste a variável ANTHROPIC_MODEL.`;
+          } else if (error.status === 429) {
+            message =
+              "Limite/cota da Anthropic atingido. Verifique o saldo e o billing em console.anthropic.com.";
+          }
+        }
+        send({ type: "error", message });
+      } finally {
         const inCost = Number(process.env.ANTHROPIC_INPUT_COST_PER_MTOK ?? 0);
         const outCost = Number(process.env.ANTHROPIC_OUTPUT_COST_PER_MTOK ?? 0);
         await supabase.from("ai_usage_logs").insert({
@@ -330,33 +362,11 @@ export async function POST(request: Request) {
             1_000_000
           ).toFixed(6),
         });
-
-        send({ type: "done" });
-      } catch (error) {
-        // Loga o erro real (aparece nos logs da Vercel) e devolve uma
-        // mensagem específica para as falhas de configuração comuns.
-        console.error("[nylo] falha ao gerar resposta:", error);
-        let message = "A Nylo encontrou um problema. Tente novamente.";
-        if (error instanceof Anthropic.APIError) {
-          if (error.status === 401) {
-            message =
-              "Chave da Anthropic inválida. Verifique ANTHROPIC_API_KEY no servidor.";
-          } else if (error.status === 404) {
-            message = `Modelo de IA "${model}" não encontrado. Ajuste a variável ANTHROPIC_MODEL.`;
-          } else if (error.status === 429) {
-            message =
-              "Limite/cota da Anthropic atingido. Verifique o saldo e o billing em console.anthropic.com.";
-          } else if (error.status === 400) {
-            message = `A Anthropic rejeitou a requisição: ${error.message}`;
-          } else {
-            message = `Erro da Anthropic (${error.status}): ${error.message}`;
-          }
-        } else if (error instanceof Error) {
-          message = `A Nylo falhou: ${error.message.slice(0, 300)}`;
+        try {
+          controller.close();
+        } catch {
+          // já encerrada
         }
-        send({ type: "error", message });
-      } finally {
-        controller.close();
       }
     },
   });

@@ -37,6 +37,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { todayISO } from "@/lib/finance/today";
 
 type Option = { id: string; name: string };
 
@@ -63,14 +64,10 @@ export function AssetCard({
   const [sellOpen, setSellOpen] = useState(false);
   const [eventType, setEventType] = useState<ValuationEvent>("appraisal");
   const [value, setValue] = useState("");
-  const [eventDate, setEventDate] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [eventDate, setEventDate] = useState(todayISO());
   const [source, setSource] = useState("");
   const [saleValue, setSaleValue] = useState("");
-  const [saleDate, setSaleDate] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [saleDate, setSaleDate] = useState(todayISO());
   const [saleCosts, setSaleCosts] = useState("");
   const [accountId, setAccountId] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -99,7 +96,12 @@ export function AssetCard({
       if ("error" in result) {
         toast.error(result.error);
       } else {
-        toast.success("Avaliação registrada.");
+        // O banco só troca o valor atual pela avaliação mais recente.
+        toast.success(
+          asset.valuationDate && eventDate < asset.valuationDate
+            ? `Avaliação guardada no histórico. O valor atual continua o de ${formatDateBR(asset.valuationDate)}, que é mais recente.`
+            : "Avaliação registrada."
+        );
         setValOpen(false);
         setValue("");
         setSource("");
@@ -113,13 +115,18 @@ export function AssetCard({
       toast.error("Informe o valor da venda.");
       return;
     }
+    const costs = saleCosts ? parseMoneyInput(saleCosts) : "";
+    if (costs === null) {
+      toast.error("Informe um custo de venda válido.");
+      return;
+    }
     startTransition(async () => {
       const result = await sellAssetAction({
         assetId: asset.id,
         saleValue: parsed,
         saleDate,
         accountId,
-        saleCosts: saleCosts ? (parseMoneyInput(saleCosts) ?? "") : "",
+        saleCosts: costs,
       });
       if ("error" in result) {
         toast.error(result.error);
@@ -136,7 +143,7 @@ export function AssetCard({
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex-1 truncate font-medium">
             {asset.name}
-            {asset.ownershipPercent !== "100.00" && (
+            {Number(asset.ownershipPercent) !== 100 && (
               <span className="text-muted-foreground font-normal">
                 {" "}
                 · {Number(asset.ownershipPercent).toLocaleString("pt-BR")}%

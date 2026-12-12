@@ -86,7 +86,7 @@ export function PlanningBoard({
 }: {
   goals: GoalProgress[];
   canManage: boolean;
-  categories: Option[];
+  categories: (Option & { kind: "expense" | "income" })[];
   investments: Option[];
   liabilities: Option[];
   projects: Option[];

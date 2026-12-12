@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { todayISO } from "@/lib/finance/today";
 import type {
   GoalDirection,
   GoalProgress,
@@ -14,6 +15,8 @@ export async function listGoalProgress(
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("goal_progress", {
     p_workspace: workspaceId,
+    // O padrão do banco seria o dia em UTC.
+    p_today: todayISO(),
   });
   if (error || !data) return [];
 

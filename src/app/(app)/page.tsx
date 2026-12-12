@@ -9,6 +9,8 @@ import { PeriodBar } from "@/components/dashboard/period-bar";
 import { OverviewView } from "@/components/dashboard/overview-view";
 import { AnalysisView } from "@/components/dashboard/analysis-view";
 import { WealthView } from "@/components/dashboard/wealth-view";
+import { currentMonthISO } from "@/lib/finance/today";
+import { resolvePermission } from "@/lib/permissions";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -29,7 +31,7 @@ export default async function DashboardPage({
   }>;
 }) {
   const params = await searchParams;
-  const currentMonth = new Date().toISOString().slice(0, 7);
+  const currentMonth = currentMonthISO();
   const { de, ate } = resolvePeriod(params, currentMonth);
   const view = VIEWS.find((v) => v.key === params.visao)?.key ?? "resumo";
 
@@ -87,7 +89,16 @@ export default async function DashboardPage({
         <OverviewView {...range} analysisHref={href("relatorios")} />
       )}
       {view === "relatorios" && (
-        <AnalysisView workspaceId={active.id} de={de} ate={ate} />
+        <AnalysisView
+          workspaceId={active.id}
+          de={de}
+          ate={ate}
+          canExport={resolvePermission(
+            active.role,
+            active.permissions,
+            "export_reports"
+          )}
+        />
       )}
       {view === "patrimonio" && <WealthView {...range} />}
     </div>

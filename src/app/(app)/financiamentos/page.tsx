@@ -4,6 +4,7 @@ import { HandCoins } from "lucide-react";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
 import { listLiabilities } from "@/server/liabilities/queries";
 import { getAccounts } from "@/server/accounts/queries";
+import { listDebtPayments } from "@/server/transactions/queries";
 import { resolvePermission } from "@/lib/permissions";
 import { formatBRL } from "@/lib/finance/money";
 import { createClient } from "@/lib/supabase/server";
@@ -16,22 +17,20 @@ import {
 } from "@/components/ui/card";
 import { LiabilityCard } from "@/components/liabilities/liability-card";
 import { LiabilityDialog } from "@/components/liabilities/liability-dialog";
+import { currentMonthISO } from "@/lib/finance/today";
 
 export const metadata: Metadata = { title: "Financiamentos" };
-
-function currentMonth(): string {
-  return new Date().toISOString().slice(0, 7);
-}
 
 export default async function FinanciamentosPage() {
   const { active } = await getActiveWorkspace();
   if (!active) return null;
 
   const supabase = await createClient();
-  const month = currentMonth();
-  const [liabilities, accounts, ruleResult] = await Promise.all([
+  const month = currentMonthISO();
+  const [liabilities, accounts, payments, ruleResult] = await Promise.all([
     listLiabilities(active.id, "personal_consumption"),
     getAccounts(active.id),
+    listDebtPayments(active.id),
     supabase.rpc("rule_50_20_30", {
       p_workspace: active.id,
       p_from: `${month}-01`,
@@ -129,6 +128,7 @@ export default async function FinanciamentosPage() {
               key={liability.id}
               liability={liability}
               accounts={accountOptions}
+              payments={payments[liability.id] ?? []}
             />
           ))}
         </section>

@@ -62,21 +62,42 @@ export function InvestmentDialog({
   const [serverError, setServerError] = useState<string>();
   const [isPending, startTransition] = useTransition();
 
+  const currentValues = (): FormInput => ({
+    name: investment?.name ?? "",
+    subgroup: investment?.subgroup ?? "",
+    initialAmount: investment?.initialAmount.replace(".", ",") ?? "0,00",
+    targetAmount: investment?.targetAmount?.replace(".", ",") ?? "",
+    currentValue: investment?.currentBalance.replace(".", ",") ?? "",
+  });
+
   const form = useForm<FormInput>({
     resolver: zodResolver(formSchema),
-    defaultValues: {
-      name: investment?.name ?? "",
-      subgroup: investment?.subgroup ?? "",
-      initialAmount: investment?.initialAmount.replace(".", ",") ?? "0,00",
-      targetAmount: investment?.targetAmount?.replace(".", ",") ?? "",
-      currentValue: investment?.currentBalance.replace(".", ",") ?? "",
-    },
+    defaultValues: currentValues(),
   });
+
+  // Ao reabrir a edição, parte sempre do que está salvo agora: um formulário
+  // antigo sobrescreveria o saldo atualizado por aportes e rendimentos.
+  function handleOpenChange(next: boolean) {
+    if (next && isEdit) {
+      form.reset(currentValues());
+      setGroup(investment.group);
+      setAccountId(investment.accountId ?? "");
+      setServerError(undefined);
+    }
+    setOpen(next);
+  }
 
   function onSubmit(values: FormInput) {
     setServerError(undefined);
     startTransition(async () => {
       const payload = { ...values, group, accountId };
+      // O saldo só é ajustado quando o campo foi de fato alterado.
+      if (
+        isEdit &&
+        values.currentValue === form.formState.defaultValues?.currentValue
+      ) {
+        payload.currentValue = "";
+      }
       const result = isEdit
         ? await updateInvestment({ ...payload, investmentId: investment.id })
         : await createInvestment(payload);
@@ -95,7 +116,7 @@ export function InvestmentDialog({
   const { errors } = form.formState;
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         {isEdit ? (
           <Button

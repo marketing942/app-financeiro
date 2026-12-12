@@ -24,6 +24,24 @@ export const draftTransactionSchema = z.object({
 
 export type DraftTransaction = z.infer<typeof draftTransactionSchema>;
 
+// Campos que o SERVIDOR acrescenta ao rascunho (o modelo não os escolhe).
+// `draftId` vira o id do lançamento, então confirmar duas vezes não duplica.
+export const storedDraftSchema = draftTransactionSchema.extend({
+  draftId: z.string().uuid().optional(),
+  workspaceId: z.string().uuid().optional(),
+  categoryId: z.string().uuid().optional().or(z.literal("")),
+  incomeClass: z
+    .enum([
+      "active_fixed",
+      "active_variable",
+      "passive_fixed",
+      "passive_variable",
+    ])
+    .optional(),
+});
+
+export type StoredDraft = z.infer<typeof storedDraftSchema>;
+
 export const CHART_KINDS = [
   "entradas_saidas_mensal",
   "distribuicao_despesas",
@@ -54,6 +72,20 @@ export type ReportPayload = {
 export type NyloStructuredContent = {
   chart?: ChartPayload;
   report?: ReportPayload;
-  draft?: DraftTransaction;
+  // `draft` é o formato antigo (um só); respostas novas usam `drafts`.
+  draft?: StoredDraft;
+  drafts?: StoredDraft[];
   marketDisclaimer?: boolean;
 };
+
+// Junta os blocos de várias ferramentas sem perder rascunhos anteriores.
+export function mergeStructured(
+  current: NyloStructuredContent | null,
+  next: NyloStructuredContent
+): NyloStructuredContent {
+  const { draft, drafts, ...others } = next;
+  const added = [...(draft ? [draft] : []), ...(drafts ?? [])];
+  const merged: NyloStructuredContent = { ...current, ...others };
+  if (added.length) merged.drafts = [...(merged.drafts ?? []), ...added];
+  return merged;
+}
