@@ -23,7 +23,7 @@ import { MonthNav } from "@/components/month-nav";
 import { ExpenseDialog } from "./expense-dialog";
 import { ExpenseRow } from "./expense-row";
 import { ExpenseSearch } from "./expense-search";
-import { PayInvoice } from "./pay-invoice";
+import { PayInvoice, ReopenInvoice } from "./pay-invoice";
 
 export const metadata: Metadata = { title: "Despesas" };
 
@@ -99,6 +99,7 @@ export default async function DespesasPage({
       name: string;
       color: string | null;
       openRows: TransactionRow[];
+      paidCount: number;
       total: number;
     }
   >();
@@ -109,9 +110,13 @@ export default async function DespesasPage({
       name: row.cardName ?? "Cartão",
       color: row.cardColor,
       openRows: [],
+      paidCount: 0,
       total: 0,
     };
     entry.total += 1;
+    if (row.status === "realized" || row.status === "partially_realized") {
+      entry.paidCount += 1;
+    }
     if (
       ["planned", "pending", "overdue", "partially_realized"].includes(
         row.status
@@ -207,6 +212,14 @@ export default async function DespesasPage({
                       : `${inv.openRows.length} em aberto · ${formatCentsBRL(remaining)}`}
                   </span>
                 </div>
+                {inv.paidCount > 0 && (
+                  <ReopenInvoice
+                    cardId={cardId}
+                    cardName={inv.name}
+                    month={month}
+                    count={inv.paidCount}
+                  />
+                )}
                 {inv.openRows.length > 0 && (
                   <PayInvoice
                     cardId={cardId}

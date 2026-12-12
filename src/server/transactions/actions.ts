@@ -9,6 +9,7 @@ import {
   createExpenseSchema,
   createIncomeSchema,
   markRealizedSchema,
+  cardInvoiceSchema,
   payCardInvoiceSchema,
   postponeSchema,
   transactionIdSchema,
@@ -886,8 +887,68 @@ export async function reopenTransaction(input: unknown): Promise<ActionResult> {
   if (!parsed.success) return { error: GENERIC_ERROR };
   const ctx = await requireMemberContext();
   if (!ctx) return { error: GENERIC_ERROR };
-  const id = parsed.data.transactionId;
 
+  const result = await reopenOne(ctx, parsed.data.transactionId);
+  if ("error" in result) return result;
+  revalidateAll();
+  return { success: true };
+}
+
+// Reabre todas as despesas pagas de um cartão no mês (desfaz "Pagar fatura").
+export async function reopenCardInvoice(
+  input: unknown
+): Promise<{ error: string } | { success: true; count: number }> {
+  const parsed = cardInvoiceSchema.safeParse(input);
+  if (!parsed.success) return { error: GENERIC_ERROR };
+  const ctx = await requireMemberContext();
+  if (!ctx) return { error: GENERIC_ERROR };
+  const { cardId, month } = parsed.data;
+
+  const { data: rows, error } = await ctx.supabase
+    .from("transactions")
+    .select("id")
+    .eq("workspace_id", ctx.workspace.id)
+    .eq("payment_method_id", cardId)
+    .eq("competence_month", `${month}-01`)
+    .eq("nature", "consumer_expense")
+    .is("deleted_at", null)
+    .in("status", ["realized", "partially_realized"]);
+  if (error) return { error: GENERIC_ERROR };
+  if (!rows || rows.length === 0) {
+    return { error: "Não há despesas pagas neste cartão no mês." };
+  }
+
+  let reopened = 0;
+  let firstError: string | undefined;
+  for (const row of rows) {
+    const result = await reopenOne(ctx, row.id);
+    if ("error" in result) firstError ??= result.error;
+    else reopened += 1;
+  }
+
+  await ctx.supabase.from("audit_logs").insert({
+    workspace_id: ctx.workspace.id,
+    user_id: ctx.user.id,
+    action: "card.invoice_reopened",
+    entity_type: "payment_method",
+    entity_id: cardId,
+    summary: `Fatura ${month.slice(5)}/${month.slice(0, 4)} reaberta (${reopened} de ${rows.length} despesas)`,
+  });
+
+  revalidateAll();
+  if (reopened < rows.length) {
+    return {
+      error:
+        `Só ${reopened} de ${rows.length} despesas foram reabertas. ${firstError ?? ""}`.trim(),
+    };
+  }
+  return { success: true, count: reopened };
+}
+
+async function reopenOne(
+  ctx: MemberContext,
+  id: string
+): Promise<{ error: string } | { success: true }> {
   const { data: tx, error: txError } = await ctx.supabase
     .from("transactions")
     .select("id, status, due_date, actual_amount")
@@ -953,7 +1014,6 @@ export async function reopenTransaction(input: unknown): Promise<ActionResult> {
     summary: `Baixa desfeita (valor registrado: ${tx.actual_amount ?? "0"})`,
   });
 
-  revalidateAll();
   return { success: true };
 }
 

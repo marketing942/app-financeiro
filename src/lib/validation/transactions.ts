@@ -208,9 +208,14 @@ export const transactionIdSchema = z.object({
   transactionId: z.string().uuid(),
 });
 
-export const payCardInvoiceSchema = z.object({
+const cardInvoiceBase = z.object({
   cardId: z.string().uuid(),
   month: z.string().regex(/^\d{4}-\d{2}$/),
+});
+
+export const cardInvoiceSchema = cardInvoiceBase;
+
+export const payCardInvoiceSchema = cardInvoiceBase.extend({
   date: dateSchema,
 });
 

@@ -1,10 +1,13 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { CheckCircle2, Loader2 } from "lucide-react";
+import { CheckCircle2, Loader2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { payCardInvoice } from "@/server/transactions/actions";
+import {
+  payCardInvoice,
+  reopenCardInvoice,
+} from "@/server/transactions/actions";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -85,6 +88,63 @@ export function PayInvoice({
             <Button disabled={isPending || !date} onClick={confirm}>
               {isPending && <Loader2 className="animate-spin" />}
               Pagar fatura
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+export function ReopenInvoice({
+  cardId,
+  cardName,
+  month,
+  count,
+}: {
+  cardId: string;
+  cardName: string;
+  month: string;
+  count: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const [isPending, startTransition] = useTransition();
+
+  function confirm() {
+    startTransition(async () => {
+      const result = await reopenCardInvoice({ cardId, month });
+      if ("error" in result) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(`Fatura reaberta: ${result.count} despesas em aberto.`);
+      setOpen(false);
+    });
+  }
+
+  return (
+    <>
+      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+        <Undo2 />
+        Reabrir fatura
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reabrir fatura do {cardName}?</DialogTitle>
+            <DialogDescription>
+              As {count} despesas pagas deste cartão no mês voltam para em
+              aberto e os valores pagos saem dos totais. O valor planejado
+              continua o mesmo.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Voltar
+            </Button>
+            <Button disabled={isPending} onClick={confirm}>
+              {isPending && <Loader2 className="animate-spin" />}
+              Reabrir fatura
             </Button>
           </DialogFooter>
         </DialogContent>
