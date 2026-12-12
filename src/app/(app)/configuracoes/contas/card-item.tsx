@@ -14,9 +14,11 @@ import { CardDialog } from "./card-dialog";
 export function CardItem({
   card,
   canDelete,
+  accounts,
 }: {
   card: CreditCard;
   canDelete: boolean;
+  accounts: { id: string; name: string }[];
 }) {
   const [isPending, startTransition] = useTransition();
   const archived = !!card.archivedAt;
@@ -47,10 +49,12 @@ export function CardItem({
         <span className="text-muted-foreground text-xs">
           {card.institution ? `${card.institution}. ` : ""}Vence dia{" "}
           {card.dueDay}, fecha dia {card.closingDay}
+          {accounts.find((a) => a.id === card.accountId) &&
+            `. Paga pela ${accounts.find((a) => a.id === card.accountId)?.name}`}
         </span>
       </div>
       <div className="flex shrink-0 items-center">
-        <CardDialog card={card} />
+        <CardDialog card={card} accounts={accounts} />
         <Button
           variant="ghost"
           size="icon"

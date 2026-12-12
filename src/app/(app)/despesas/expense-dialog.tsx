@@ -117,12 +117,22 @@ export function ExpenseDialog({
       ? cardDueDate(baseDate, card.closingDay, card.dueDay)
       : null;
 
+  // Escolher o cartão preenche a conta de saída cadastrada nele.
+  function chooseCard(id: string) {
+    setCardId(id);
+    const linked = cards.find((c) => c.id === id)?.accountId;
+    if (linked && accounts.some((a) => a.id === linked)) {
+      setAccountId(linked);
+      form.setValue("accountId", linked);
+    }
+  }
+
   function chooseMethod(value: string) {
     setMethod(value === "none" ? "" : value);
     if (value === "credit") {
       setPaid(false);
       if (recurrence === "weekly") setRecurrence("none");
-      if (cards.length === 1) setCardId(cards[0].id);
+      if (cards.length === 1) chooseCard(cards[0].id);
     }
   }
 
@@ -279,7 +289,7 @@ export function ExpenseDialog({
             {isCard && cards.length > 0 && (
               <div className="flex flex-col gap-2">
                 <Label htmlFor="expense-card">Cartão</Label>
-                <Select value={cardId} onValueChange={setCardId}>
+                <Select value={cardId} onValueChange={chooseCard}>
                   <SelectTrigger id="expense-card" className="w-full">
                     <SelectValue placeholder="Escolher cartão" />
                   </SelectTrigger>

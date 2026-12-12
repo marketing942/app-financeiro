@@ -223,6 +223,9 @@ usa duas escritas (se a segunda falhar, basta quitar de novo com valor 0).
 - Cartões de crédito em `payment_methods` (migração 0023), com dia de
   fechamento e de vencimento. Despesa no cartão recebe o vencimento da fatura;
   o tipo de conta "Cartão de crédito" não é mais oferecido para novas contas.
+- Cartão com conta de saída padrão (usa a coluna `payment_methods.account_id`
+  da migração 0003, sem migração nova): escolher o cartão na despesa preenche
+  a conta.
 
 Pendências reais: editar uma despesa não troca o cartão; não há visão de
 fatura nem "pagar fatura" de uma vez; fluxo logado não testado.

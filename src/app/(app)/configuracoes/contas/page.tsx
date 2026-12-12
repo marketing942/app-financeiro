@@ -31,6 +31,10 @@ export default async function ContasPage() {
   );
   const canManage = active.role === "owner";
   const activeAccounts = accounts.filter((a) => !a.archivedAt);
+  const accountOptions = activeAccounts.map((a) => ({
+    id: a.id,
+    name: a.name,
+  }));
   const archivedAccounts = accounts.filter((a) => a.archivedAt);
 
   return (
@@ -95,7 +99,7 @@ export default async function ContasPage() {
               Usados nas despesas para calcular o vencimento da fatura.
             </p>
           </div>
-          <CardDialog />
+          <CardDialog accounts={accountOptions} />
         </div>
         {sortedCards.length === 0 ? (
           <p className="text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
@@ -108,6 +112,7 @@ export default async function ContasPage() {
                 key={card.id}
                 card={card}
                 canDelete={active.role === "owner"}
+                accounts={accountOptions}
               />
             ))}
           </ul>

@@ -22,6 +22,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 const FIELDS = [
   { name: "label", label: "Nome do cartão", placeholder: "Ex.: Platinum" },
@@ -30,12 +37,19 @@ const FIELDS = [
   { name: "closingDay", label: "Dia do fechamento", placeholder: "Ex.: 3" },
 ] as const;
 
-export function CardDialog({ card }: { card?: CreditCard }) {
+export function CardDialog({
+  card,
+  accounts = [],
+}: {
+  card?: CreditCard;
+  accounts?: { id: string; name: string }[];
+}) {
   const isEdit = !!card;
   const [open, setOpen] = useState(false);
   const [color, setColor] = useState<string | undefined>(
     card?.color ?? undefined
   );
+  const [accountId, setAccountId] = useState<string>(card?.accountId ?? "none");
   const [serverError, setServerError] = useState<string>();
   const [isPending, startTransition] = useTransition();
 
@@ -53,7 +67,12 @@ export function CardDialog({ card }: { card?: CreditCard }) {
   function onSubmit(values: CardInput) {
     setServerError(undefined);
     startTransition(async () => {
-      const result = await saveCard({ ...values, color, cardId: card?.id });
+      const result = await saveCard({
+        ...values,
+        color,
+        accountId: accountId === "none" ? "" : accountId,
+        cardId: card?.id,
+      });
       if ("error" in result) {
         setServerError(result.error);
         return;
@@ -63,6 +82,7 @@ export function CardDialog({ card }: { card?: CreditCard }) {
       if (!isEdit) {
         form.reset();
         setColor(undefined);
+        setAccountId("none");
       }
     });
   }
@@ -120,6 +140,22 @@ export function CardDialog({ card }: { card?: CreditCard }) {
                 </div>
               );
             })}
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="card-account">Conta de saída (paga a fatura)</Label>
+            <Select value={accountId} onValueChange={setAccountId}>
+              <SelectTrigger id="card-account" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Nenhuma</SelectItem>
+                {accounts.map((acc) => (
+                  <SelectItem key={acc.id} value={acc.id}>
+                    {acc.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <p className="text-muted-foreground text-xs">
             Compras feitas a partir do dia do fechamento entram na fatura

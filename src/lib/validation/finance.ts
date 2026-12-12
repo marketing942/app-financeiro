@@ -116,6 +116,7 @@ export const cardSchema = z.object({
   color: hexColorSchema.optional(),
   closingDay: cardDaySchema,
   dueDay: cardDaySchema,
+  accountId: z.string().uuid().optional().or(z.literal("")),
 });
 
 export const cardUpdateSchema = cardSchema.extend({

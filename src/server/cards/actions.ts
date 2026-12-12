@@ -56,7 +56,17 @@ export async function saveCard(input: unknown): Promise<ActionResult> {
   if (!ctx) return { error: GENERIC_ERROR };
 
   const d = parsed.data;
+  if (d.accountId) {
+    const { data: acc } = await ctx.supabase
+      .from("financial_accounts")
+      .select("id")
+      .eq("id", d.accountId)
+      .eq("workspace_id", ctx.workspace.id)
+      .maybeSingle();
+    if (!acc) return { error: "Conta de saída inválida." };
+  }
   const values = {
+    account_id: d.accountId || null,
     label: d.label,
     institution: d.institution,
     color: d.color ?? null,
