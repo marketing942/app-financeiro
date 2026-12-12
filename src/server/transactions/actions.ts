@@ -351,15 +351,22 @@ export async function getExpenseSeriesDraft(
       description: series.description,
       categoryId: series.category_id ?? "",
       accountId: series.account_id ?? "",
-      plannedAmount: (isInstallment
-        ? series.total_amount
-        : series.planned_amount) as string,
+      plannedAmount: moneyText(
+        isInstallment ? series.total_amount : series.planned_amount
+      ),
       dueDate,
       recurrence: isInstallment ? "installment" : series.frequency,
       installmentCount: isInstallment ? series.installment_count : null,
       cardId,
     },
   };
+}
+
+// O PostgREST devolve numeric como número JSON: normaliza para "100.50"
+// (texto, sem cálculo) que o formulário sabe ler.
+function moneyText(value: unknown): string {
+  const [int, frac = ""] = String(value ?? "0").split(".");
+  return `${int}.${frac.padEnd(2, "0")}`;
 }
 
 function deleteSeriesError(message: string): string {
