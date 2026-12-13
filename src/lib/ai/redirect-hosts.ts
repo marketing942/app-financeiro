@@ -1,6 +1,12 @@
 // Para onde o login de uma IA pode voltar. Qualquer programa consegue se
 // registrar com o nome "Claude"; o endereço de retorno é o que não se falsifica.
-const WEB_HOSTS = ["claude.ai", "claude.com", "chatgpt.com", "chat.openai.com"];
+const WEB_HOSTS = [
+  "claude.ai",
+  "claude.com",
+  "chatgpt.com",
+  "chat.openai.com",
+  "agent.meta.ai", // Muse (Meta)
+];
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
 export type RedirectCheck = {

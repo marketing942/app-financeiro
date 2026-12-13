@@ -73,8 +73,8 @@ Ao criar uma tabela nova com `workspace_id`, a migração precisa ligar nela o
 trigger `aa_guard_ai_write` (um teste de banco falha se faltar).
 
 Na tela de autorização, só são aceitos aplicativos que devolvem o login para
-`claude.ai`, `claude.com`, `chatgpt.com`, `chat.openai.com` ou o próprio
-computador (`localhost`). Outros domínios: variável
+`claude.ai`, `claude.com`, `chatgpt.com`, `chat.openai.com`, `agent.meta.ai`
+(Muse) ou o próprio computador (`localhost`). Outros domínios: variável
 `AI_ALLOWED_REDIRECT_HOSTS`. A tela não pode ser embutida em outro site.
 
 Riscos que continuam existindo:

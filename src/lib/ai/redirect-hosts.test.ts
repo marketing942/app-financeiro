@@ -8,6 +8,7 @@ describe("checkRedirect", () => {
       "https://claude.ai/api/mcp/auth_callback",
       "https://claude.com/api/mcp/auth_callback",
       "https://chatgpt.com/connector_platform_oauth_redirect",
+      "https://agent.meta.ai/callback",
       "http://localhost:53124/callback",
       "http://127.0.0.1:8080/callback",
     ]) {
@@ -20,6 +21,8 @@ describe("checkRedirect", () => {
       "https://evil.example/callback",
       "https://claude.ai.evil.example/callback",
       "https://claude.ai@evil.example/callback",
+      "https://agent.meta.ai.evil.example/callback",
+      "https://meta.ai.evil.example/callback",
       "http://claude.ai/api/mcp/auth_callback",
       "javascript:alert(1)",
       "cursor://callback",
