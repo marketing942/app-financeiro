@@ -17,11 +17,14 @@ import {
 } from "@/lib/ai/rate-limit";
 import { mergeStructured, type NyloStructuredContent } from "@/lib/ai/schemas";
 import { todayISO } from "@/lib/finance/today";
+import { AI_COMMANDS } from "@/server/ai/commands";
+import { executeCommand, type AiSession } from "@/server/ai/execute";
+import { tokenClient } from "@/server/ai/token-client";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-const MAX_TOOL_ROUNDS = 6;
+const MAX_TOOL_ROUNDS = 10;
 const MAX_HISTORY_MESSAGES = 30;
 const DEFAULT_MODEL = "claude-opus-4-8";
 
@@ -150,7 +153,7 @@ export async function POST(request: Request) {
 
   const { data: history } = await supabase
     .from("ai_messages")
-    .select("role, content")
+    .select("role, content, content_json")
     .eq("conversation_id", conversationId)
     .in("role", ["user", "assistant"])
     .order("created_at", { ascending: false })
@@ -174,6 +177,21 @@ export async function POST(request: Request) {
     periodTo: body.data.periodTo ?? defaults.to,
   };
 
+  // Os comandos que gravam usam o mesmo login, num cliente sem cookies.
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) {
+    return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+  }
+  const aiSession: AiSession = {
+    userId: user.id,
+    workspace: active,
+    // Valem as permissões da própria pessoa neste espaço.
+    canWrite: true,
+    createClient: async (headers) => tokenClient(session.access_token, headers),
+  };
+
   const anthropic = new Anthropic({ apiKey });
   const model = process.env.ANTHROPIC_MODEL ?? DEFAULT_MODEL;
   const system = `${NYLO_SYSTEM_PROMPT}\n\n${buildContextBlock({
@@ -184,21 +202,33 @@ export async function POST(request: Request) {
     today: todayISO(),
   })}`;
 
-  const tools: Anthropic.Tool[] = NYLO_TOOLS.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    input_schema: z.toJSONSchema(tool.schema) as Anthropic.Tool.InputSchema,
-  }));
+  const tools: Anthropic.Tool[] = [...NYLO_TOOLS, ...AI_COMMANDS].map(
+    (tool) => ({
+      name: tool.name,
+      description: tool.description,
+      input_schema: z.toJSONSchema(tool.schema, {
+        io: "input",
+      }) as Anthropic.Tool.InputSchema,
+    })
+  );
 
   // Histórico (mais antigo → mais novo) + a mensagem atual.
   const messages: Anthropic.MessageParam[] = [
     ...(history ?? [])
       .reverse()
       .filter((m) => m.content && m.content.trim().length > 0)
-      .map((m) => ({
-        role: m.role as "user" | "assistant",
-        content: m.content,
-      })),
+      .map((m) => {
+        // Lembra o que já foi gravado, para não repetir nem perder o id.
+        const actions = (m.content_json as NyloStructuredContent | null)
+          ?.actions;
+        const done = actions
+          ?.map((a) => `${a.summary} (acao_id ${a.id})`)
+          .join("; ");
+        return {
+          role: m.role as "user" | "assistant",
+          content: done ? `${m.content}\n\n[Já gravado: ${done}]` : m.content,
+        };
+      }),
     { role: "user" as const, content: body.data.message },
   ];
 
@@ -257,12 +287,50 @@ export async function POST(request: Request) {
             if (block.type !== "tool_use") continue;
             const started = Date.now();
             const tool = findTool(block.name);
+            const command = AI_COMMANDS.find((c) => c.name === block.name);
             let output: string;
             let isError = false;
             let status: "ok" | "denied" | "error" = "ok";
             let summary = "";
 
-            if (!tool) {
+            if (command) {
+              const outcome = await executeCommand(
+                command,
+                block.input,
+                aiSession
+              );
+              isError = !outcome.ok;
+              status = outcome.ok ? "ok" : "error";
+              summary = outcome.ok ? outcome.summary : outcome.error;
+              output = JSON.stringify(
+                outcome.ok
+                  ? {
+                      resultado: outcome.data,
+                      ...(command.write
+                        ? {
+                            acao_id: outcome.actionId,
+                            lancamentos_afetados: outcome.changes,
+                          }
+                        : {}),
+                    }
+                  : { erro: outcome.error, acao_id: outcome.actionId }
+              );
+              // Mostra o que foi gravado, inclusive quando parou no meio.
+              if (outcome.actionId) {
+                const done: NyloStructuredContent = {
+                  actions: [
+                    {
+                      id: outcome.actionId,
+                      summary: outcome.ok
+                        ? outcome.summary
+                        : `${command.title} (incompleto)`,
+                    },
+                  ],
+                };
+                structuredBlocks = mergeStructured(structuredBlocks, done);
+                send({ type: "structured", payload: done });
+              }
+            } else if (!tool) {
               status = "error";
               isError = true;
               output = JSON.stringify({ erro: "ferramenta inexistente" });

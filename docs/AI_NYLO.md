@@ -28,9 +28,9 @@ Stream SSE → UI (texto, tabelas, gráficos via Structured Outputs)
   com streaming e tool use; modelo definido por `ANTHROPIC_MODEL` (env, padrão
   `claude-opus-4-8`); `ANTHROPIC_API_KEY` **somente no servidor** (nunca
   `NEXT_PUBLIC_*`).
-- Structured Outputs (JSON Schema estrito) para: dados de gráfico, linhas de
-  relatório e rascunhos de lançamento — a UI renderiza componentes nativos
-  (Recharts/tabelas), a IA nunca "desenha" números livres nesses blocos.
+- Structured Outputs (JSON Schema estrito) para: dados de gráfico e linhas de
+  relatório — a UI renderiza componentes nativos (Recharts/tabelas), a IA
+  nunca "desenha" números livres nesses blocos.
 - Superfícies: página `/nylo` (chat completo + histórico), botão persistente
   no app, painel lateral opcional, card de pergunta rápida e insights no
   Dashboard, sugestões de perguntas contextuais.
@@ -41,8 +41,8 @@ Análise de receitas, despesas, investimentos, financiamentos, dívidas,
 patrimônio, metas e projetos; previsto × realizado; tendências e excessos;
 gráficos e relatórios; simulações (meta, quitação, aporte); planejamento
 patrimonial; explicação de produtos e da regra 50/20/30; educação sobre
-mercado (ver §6); rascunhos de lançamentos; apoio ao assistente humano;
-lista de vencimentos.
+mercado (ver §6); lançar, editar, excluir e pagar a pedido da pessoa (§4);
+apoio ao assistente humano; lista de vencimentos.
 
 ## 3. Ferramentas (function calling)
 
@@ -67,7 +67,9 @@ Todas com schema Zod → JSON Schema, executadas **no servidor**:
 | `simular_meta`                 | motor de metas com parâmetros hipotéticos        |
 | `simular_quitacao`             | amortização sobre liabilities                    |
 | `simular_aporte`               | projeção de saldo/reserva                        |
-| `criar_rascunho_de_lancamento` | produz rascunho estruturado (não grava)          |
+
+As que gravam são os comandos de `src/server/ai/commands.ts`, os mesmos do
+conector externo (lista em `AI_CONNECTOR.md` §4).
 
 Contrato obrigatório de cada ferramenta:
 
@@ -79,20 +81,22 @@ Contrato obrigatório de cada ferramenta:
    retorna dados de outro espaço; 9. mascara dados sensíveis (instruções de
    pagamento saem sempre mascaradas para o modelo).
 
-## 4. Fluxo de escrita (rascunho + confirmação)
+## 4. Fluxo de escrita (direto, com desfazer)
 
-1. Usuário pede ("lança R$ 250 de luz para dia 10");
-2. Nylo interpreta e chama `criar_rascunho_de_lancamento`;
-3. Servidor valida o rascunho (Zod + regras de negócio) e o devolve
-   estruturado;
-4. UI exibe formulário preenchido com todos os campos editáveis;
-5. Usuário revisa e **confirma explicitamente** (botão);
-6. A confirmação vai por endpoint normal de criação (fora do loop da IA),
-   revalidada no servidor com as permissões do usuário;
-7. Registro criado com `origin='nylo_draft'`;
-8. Auditoria registrada.
+Decisão do proprietário em 2026-12-13: a Nylo tem o mesmo poder do conector
+externo (antes ela só montava rascunhos para a pessoa confirmar).
 
-A Nylo **nunca** grava diretamente. Sem confirmação → nada acontece.
+1. A pessoa pede ("lança R$ 250 de luz para dia 10");
+2. Nylo consulta os cadastros e chama o comando (`lancar_despesa`, etc.);
+3. O comando usa a mesma server action da tela, com o login e as permissões
+   da pessoa;
+4. A conversa mostra um cartão do que foi gravado, com **Desfazer**;
+5. A ação fica em `ai_actions` e em **Configurações → Conexões com IA**.
+
+Antes de excluir, quitar dívida ou pagar fatura inteira, a Nylo é instruída a
+pedir confirmação — é uma instrução ao modelo, não uma trava: a proteção
+garantida é o histórico com desfazer. Rascunhos de conversas antigas ainda
+podem ser confirmados.
 
 ## 5. Segurança
 
@@ -108,8 +112,8 @@ A Nylo **nunca** grava diretamente. Sem confirmação → nada acontece.
   observações) são tratadas como dados; ferramentas validam tudo no servidor
   — o modelo não tem nenhum poder além das ferramentas expostas; nomes e
   argumentos de ferramenta são validados contra os schemas antes de executar.
-- Escrita sempre com confirmação humana (§4); nenhuma ação financeira
-  irreversível é possível via Nylo.
+- Escrita só pelos comandos do §4, todos registrados e reversíveis; excluir é
+  exclusão lógica.
 - Histórico: usuário pode desativar (`workspace_settings.nylo_history_enabled`
   / preferência pessoal); retenção configurável (`nylo_retention_days`,
   padrão 90 dias) com expiração por cron; conversas isoladas por usuário
@@ -120,8 +124,9 @@ A Nylo **nunca** grava diretamente. Sem confirmação → nada acontece.
 ## 6. Limites — a Nylo NÃO pode
 
 Executar pagamentos ou Pix; comprar/vender ativos; contratar investimentos;
-apagar sem confirmação; alterar permissões; ignorar RLS; acessar segredos;
-prometer rentabilidade; inventar dados; inventar cotações.
+criar ou editar cadastros (contas, cartões, categorias, investimentos,
+dívidas, bens, metas, projetos); alterar permissões; ignorar RLS; acessar
+segredos; prometer rentabilidade; inventar dados; inventar cotações.
 
 ### Mercado financeiro (v1 = educação)
 
@@ -156,7 +161,8 @@ há dados. O system prompt vive no servidor, versionado no código.
   restrita);
 - Nylo não consulta dados de outro workspace (tentativa → negada por RLS);
 - Conversas isoladas entre usuários;
-- Fluxo de rascunho exige confirmação (sem confirmação, nada é criado);
+- O que a IA grava fica no histórico e pode ser desfeito
+  (`tests/rls/rls-phase19.test.ts`);
 - Dados de pagamento chegam mascarados ao modelo;
 - Rate limit bloqueia acima do teto;
 - Simulações não gravam nada.

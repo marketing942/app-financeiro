@@ -5,7 +5,7 @@ import { findTool, isToolAllowed, NYLO_TOOLS, type ToolContext } from "./tools";
 import { getMarketDataProvider } from "./market";
 
 // Contexto que EXPLODE se qualquer ferramenta "pura" tocar no banco —
-// garante que simulações e rascunhos não gravam nem leem nada.
+// garante que as simulações não gravam nem leem nada.
 const explodingSupabase = new Proxy(
   {},
   {
@@ -35,31 +35,6 @@ describe("ferramentas da Nylo", () => {
       );
       expect(isToolAllowed(tool, "owner", {})).toBe(true);
     }
-  });
-
-  it("rascunho de lançamento NÃO grava nada — só devolve estrutura validada", async () => {
-    const tool = findTool("criar_rascunho_de_lancamento")!;
-    const result = await tool.execute(ctx, {
-      nature: "consumer_expense",
-      description: "Conta de luz",
-      amount: "250.00",
-      date: "2026-07-10",
-      isPlanned: true,
-    });
-    expect(result.structured?.draft?.description).toBe("Conta de luz");
-    expect(result.structured?.draft?.amount).toBe("250.00");
-  });
-
-  it("rascunho rejeita valores fora do formato canônico", async () => {
-    const tool = findTool("criar_rascunho_de_lancamento")!;
-    await expect(
-      tool.execute(ctx, {
-        nature: "consumer_expense",
-        description: "Inválido",
-        amount: "R$ 250,00",
-        date: "2026-07-10",
-      })
-    ).rejects.toThrow();
   });
 
   it("simulações são puras: não tocam no banco e não prometem rentabilidade", async () => {
@@ -108,8 +83,8 @@ describe("ferramentas da Nylo", () => {
   it("nomes de ferramenta são únicos e todas têm schema Zod", () => {
     const names = NYLO_TOOLS.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length);
-    // 18 da tabela de AI_NYLO §3 + consultar_cotacoes (MarketDataProvider, §6).
-    expect(names).toHaveLength(19);
+    // Consultas e simulações; o que grava são os comandos (server/ai).
+    expect(names).toHaveLength(18);
     for (const tool of NYLO_TOOLS) {
       expect(tool.schema).toBeDefined();
       expect(tool.description.length).toBeGreaterThan(10);

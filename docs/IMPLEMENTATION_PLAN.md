@@ -293,3 +293,27 @@ Pendências reais:
 
 Pendências reais: telas de dívida não foram exercitadas com login; amortização
 reduz o prazo (não recalcula o valor das parcelas).
+
+## IA como assistente financeiro (2026-12-13)
+
+- Conector MCP em `/api/mcp` para Claude, ChatGPT e outras IAs, com login
+  OAuth do Supabase, tela de autorização e tela **Conexões com IA**
+  (desconectar e desfazer). Detalhes em `AI_CONNECTOR.md`.
+- A Nylo passou a gravar direto, pelos mesmos comandos, com **Desfazer** na
+  conversa (antes: rascunho + confirmação).
+- Migração 0027: limites da IA no banco, histórico e desfazer. Precisa ser
+  aplicada no Supabase **antes** do deploy.
+- Validação: lint, typecheck, 65 unitários, build, 121 testes de banco,
+  66 E2E.
+
+Pendências reais:
+
+- O fluxo completo com login real (registro da IA, autorização, comando pelo
+  conector, comando pela Nylo e desfazer) **não foi testado**: roteiro em
+  `AI_CONNECTOR.md` §8.
+- Falta ligar o servidor OAuth 2.1 no Supabase.
+- IA não cria nem edita investimentos, dívidas, bens, metas, projetos, contas,
+  cartões e categorias, e não faz transferências.
+- ChatGPT para contas pessoais exigiria publicação no diretório da OpenAI.
+- WhatsApp descartado pelo proprietário.
+

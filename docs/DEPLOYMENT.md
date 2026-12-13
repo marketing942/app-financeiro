@@ -18,6 +18,7 @@
 | `APP_ENCRYPTION_KEY`            | **somente servidor** | criptografia de campos sensíveis              |
 | `MARKET_DATA_PROVIDER`          | servidor             | provedor de cotações (vazio = desativado)     |
 | `CRON_SECRET`                   | servidor             | autenticação dos endpoints de cron            |
+| `AI_ALLOWED_REDIRECT_HOSTS`     | servidor             | domínios extras de IA aceitos (opcional)      |
 
 Regra: segredos jamais com prefixo `NEXT_PUBLIC_`; jamais commitados.
 
@@ -44,6 +45,9 @@ POR WORKSPACE no banco (`workspace_settings.nylo_retention_days` /
    `project-documents` privado com policies por workspace.
 6. Desenvolvimento local: `supabase start` (Docker) + `supabase db reset`.
    Testes de RLS: `npm run test:rls` (sobe um PostgreSQL local próprio).
+
+**Conector de IA**: além da migração 0027, ligar o servidor OAuth 2.1 (ver
+`AI_CONNECTOR.md` §6).
 
 ## 3. Vercel
 

@@ -22,6 +22,7 @@ const PROTECTED_ROUTES = [
   "/configuracoes/contas",
   "/configuracoes/categorias",
   "/configuracoes/membros",
+  "/configuracoes/ia",
 ];
 
 for (const route of PROTECTED_ROUTES) {
@@ -58,4 +59,43 @@ test("endpoints de cron exigem o segredo", async ({ request }) => {
     });
     expect(wrongAuth.status()).toBe(401);
   }
+});
+
+test("conector de IA exige login e diz onde fazê-lo", async ({ request }) => {
+  const attempts: Record<string, string>[] = [
+    {},
+    { Authorization: "Bearer token-inventado" },
+  ];
+  for (const headers of attempts) {
+    const response = await request.post("/api/mcp", {
+      headers,
+      data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    });
+    expect(response.status()).toBe(401);
+    expect(response.headers()["www-authenticate"]).toContain(
+      "/.well-known/oauth-protected-resource/api/mcp"
+    );
+  }
+
+  const metadata = await request.get(
+    "/.well-known/oauth-protected-resource/api/mcp",
+    { maxRedirects: 0 }
+  );
+  expect(metadata.status()).toBe(200);
+  const body = await metadata.json();
+  expect(body.resource).toMatch(/\/api\/mcp$/);
+  expect(body.authorization_servers[0]).toMatch(/\/auth\/v1$/);
+});
+
+test("autorização de IA volta com o pedido depois do login", async ({
+  page,
+}) => {
+  const response = await page.goto("/oauth/consent?authorization_id=abc123");
+  await page.waitForURL("**/login**");
+  expect(new URL(page.url()).searchParams.get("next")).toBe(
+    "/oauth/consent?authorization_id=abc123"
+  );
+  // A tela de login em si não pode ser o único freio contra clickjacking.
+  const redirected = await response?.request().redirectedFrom()?.response();
+  expect(redirected?.headers()["x-frame-options"]).toBe("DENY");
 });

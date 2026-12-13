@@ -10,6 +10,7 @@ const TABS = [
   { href: "/configuracoes/contas", label: "Contas e Cartões" },
   { href: "/configuracoes/categorias", label: "Categorias" },
   { href: "/configuracoes/membros", label: "Membros e acessos" },
+  { href: "/configuracoes/ia", label: "Conexões com IA" },
 ];
 
 export function SettingsTabs() {

@@ -39,10 +39,12 @@ alteração de código neste repositório.
    relatórios, Dashboard e Nylo.
 9. **Exclusão lógica** (`deleted_at`) para dados financeiros; históricos e
    snapshots nunca são apagados em cascata.
-10. **Nylo nunca executa ações financeiras diretamente.** Escrita apenas via
-    rascunho estruturado + confirmação explícita do usuário + validação no
-    servidor. Nylo não acessa segredos, não inventa dados nem cotações, não
-    promete rentabilidade.
+10. **IA (Nylo e conector externo) grava somente pelos comandos de
+    `src/server/ai/`**, a pedido da pessoa, com as permissões dela e a
+    validação do servidor; toda alteração entra no histórico e pode ser
+    desfeita. IA não acessa segredos nem dados de pagamento, não mexe em
+    conta, acessos ou cadastros, não executa pagamentos reais, não inventa
+    dados nem cotações, não promete rentabilidade.
 11. **Sem mocks em produção.** Sem autenticação simulada, sem localStorage
     como banco, sem funções falsas em fluxos declarados como concluídos.
 12. **Auditoria** (`audit_logs`) para toda operação sensível (CRUD financeiro,
@@ -96,6 +98,7 @@ tests/                  # e2e (Playwright); unitários junto ao código (*.test.
 - `docs/DATABASE.md` — entidades, relacionamentos, índices, constraints, RLS
 - `docs/CALCULATIONS.md` — todas as fórmulas financeiras (fonte de verdade)
 - `docs/AI_NYLO.md` — arquitetura, ferramentas, segurança e limites da Nylo
+- `docs/AI_CONNECTOR.md` — conector para IAs externas (MCP), acesso e desfazer
 - `docs/SECURITY.md` — autenticação, autorização, proteção de dados, auditoria
 - `docs/IMPLEMENTATION_PLAN.md` — fases, dependências, critérios de aceite, status
 - `docs/DEPLOYMENT.md` — Supabase, Vercel, variáveis de ambiente

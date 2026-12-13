@@ -19,6 +19,19 @@ const nextConfig: NextConfig = {
       })),
     ];
   },
+  // A tela que autoriza uma IA não pode ser embutida em outro site
+  // (clickjacking no botão "Autorizar").
+  async headers() {
+    return [
+      {
+        source: "/oauth/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        ],
+      },
+    ];
+  },
   experimental: {
     // Telas já visitadas reabrem instantaneamente por 30s no navegador
     // (voltar/avançar e menus). Toda mutação (server action com

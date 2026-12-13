@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Send, Sparkles } from "lucide-react";
+import { CircleCheck, Loader2, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { mergeStructured, type NyloStructuredContent } from "@/lib/ai/schemas";
 import type { NyloMessage } from "@/server/nylo/queries";
+import { UndoAiButton } from "@/components/ai/undo-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,7 @@ import { NyloChart } from "./nylo-chart";
 import { DraftCard, type DraftCategory } from "./draft-card";
 
 const SUGGESTIONS = [
+  "Gastei R$ 50 de gasolina hoje",
   "Como foi meu mês até agora?",
   "Estou dentro da regra 50/20/30?",
   "Quais contas vencem nos próximos 15 dias?",
@@ -42,6 +44,21 @@ function StructuredBlocks({
   ];
   return (
     <div className="flex flex-col gap-3">
+      {blocks.actions?.map((action) => (
+        <div
+          key={action.id}
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"
+        >
+          <p className="flex min-w-0 items-start gap-2 text-sm">
+            <CircleCheck
+              className="text-primary mt-0.5 size-4 shrink-0"
+              aria-hidden="true"
+            />
+            <span className="break-words">{action.summary}</span>
+          </p>
+          <UndoAiButton actionId={action.id} label={action.summary} />
+        </div>
+      ))}
       {blocks.chart && <NyloChart chart={blocks.chart} />}
       {blocks.report && (
         <div className="overflow-x-auto rounded-lg border">
@@ -153,6 +170,7 @@ export function NyloChat({
       const decoder = new TextDecoder();
       let buffer = "";
       let newConversationId: string | null = null;
+      let changedData = false;
 
       for (;;) {
         const { done, value } = await reader.read();
@@ -183,6 +201,7 @@ export function NyloChat({
               return next;
             });
           } else if (event.type === "structured" && event.payload) {
+            if (event.payload.actions) changedData = true;
             setMessages((prev) => {
               const next = [...prev];
               const last = next[next.length - 1];
@@ -201,6 +220,9 @@ export function NyloChat({
       if (newConversationId && !activeConversation) {
         setActiveConversation(newConversationId);
         router.replace(`/nylo?c=${newConversationId}`, { scroll: false });
+        router.refresh();
+      } else if (changedData) {
+        // As outras telas não podem mostrar o que havia antes.
         router.refresh();
       }
     } catch (error) {
@@ -229,7 +251,8 @@ export function NyloChat({
               </p>
               <p className="text-muted-foreground max-w-md text-sm">
                 Analiso seus números direto do banco de dados — nunca invento
-                valores. Lançamentos só acontecem com a sua confirmação.
+                valores. Posso lançar, editar e excluir para você, e tudo o que
+                eu fizer pode ser desfeito.
               </p>
               <div className="flex flex-wrap justify-center gap-2">
                 {SUGGESTIONS.map((suggestion) => (
@@ -300,7 +323,7 @@ export function NyloChat({
         <Input
           value={input}
           onChange={(event) => setInput(event.target.value)}
-          placeholder="Pergunte sobre suas finanças…"
+          placeholder="Pergunte ou peça um lançamento…"
           aria-label="Mensagem para a Nylo"
           disabled={isStreaming}
         />

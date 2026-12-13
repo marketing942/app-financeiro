@@ -62,8 +62,8 @@ export default async function NyloPage({
           ))}
         </nav>
         <p className="text-muted-foreground mt-auto hidden text-xs lg:block">
-          Suas conversas são privadas: nem outros membros do espaço as leem. A
-          Nylo nunca cria lançamentos sem a sua confirmação.
+          Suas conversas são privadas: nem outros membros do espaço as leem. O
+          que a Nylo lançar ou alterar aparece na conversa, com Desfazer.
         </p>
       </aside>
 

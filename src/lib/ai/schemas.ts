@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-// Schemas compartilhados entre as ferramentas da Nylo, o endpoint de
-// confirmação e a UI. Rascunho NUNCA é gravado pelo loop da IA — apenas
-// devolvido estruturado para revisão e confirmação humana.
+// Schemas compartilhados entre as ferramentas da Nylo, o endpoint e a UI.
+// Rascunhos são de conversas antigas, de antes de a Nylo gravar direto: ainda
+// podem ser confirmados pela pessoa.
 
 export const DRAFT_NATURES = [
   "income",
@@ -75,17 +75,20 @@ export type NyloStructuredContent = {
   // `draft` é o formato antigo (um só); respostas novas usam `drafts`.
   draft?: StoredDraft;
   drafts?: StoredDraft[];
+  // O que a Nylo gravou nesta resposta; cada uma pode ser desfeita.
+  actions?: { id: string; summary: string }[];
   marketDisclaimer?: boolean;
 };
 
-// Junta os blocos de várias ferramentas sem perder rascunhos anteriores.
+// Junta os blocos de várias ferramentas sem perder os anteriores.
 export function mergeStructured(
   current: NyloStructuredContent | null,
   next: NyloStructuredContent
 ): NyloStructuredContent {
-  const { draft, drafts, ...others } = next;
+  const { draft, drafts, actions, ...others } = next;
   const added = [...(draft ? [draft] : []), ...(drafts ?? [])];
   const merged: NyloStructuredContent = { ...current, ...others };
   if (added.length) merged.drafts = [...(merged.drafts ?? []), ...added];
+  if (actions) merged.actions = [...(merged.actions ?? []), ...actions];
   return merged;
 }

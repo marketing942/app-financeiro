@@ -9,6 +9,8 @@ const PUBLIC_PATHS = [
   "/verificar-email",
   "/convite",
   "/auth",
+  // Descoberta do conector de IA (lida sem login).
+  "/.well-known",
 ];
 
 function isPublicPath(pathname: string) {
@@ -61,7 +63,13 @@ export async function updateSession(request: NextRequest) {
     url.pathname = "/login";
     url.search = "";
     if (pathname !== "/") {
-      url.searchParams.set("next", pathname);
+      // A tela de autorização de IA precisa voltar com o pedido na URL.
+      url.searchParams.set(
+        "next",
+        pathname.startsWith("/oauth/")
+          ? pathname + request.nextUrl.search
+          : pathname
+      );
     }
     return NextResponse.redirect(url);
   }

@@ -9,7 +9,6 @@ import {
 } from "@/lib/permissions";
 import {
   CHART_KINDS,
-  draftTransactionSchema,
   type ChartPayload,
   type NyloStructuredContent,
   type ReportPayload,
@@ -470,30 +469,6 @@ export const NYLO_TOOLS: ToolDefinition[] = [
             "Projeção nominal sem rentabilidade — rendimentos variam e não são garantidos.",
         },
         summary: `Projeção de aporte: ${total.toFixed(2)} em ${args.meses} meses`,
-      };
-    },
-  },
-  {
-    name: "criar_rascunho_de_lancamento",
-    description:
-      "Monta um RASCUNHO estruturado de lançamento para o usuário revisar e confirmar manualmente. NUNCA grava nada — sem confirmação humana, nada acontece.",
-    schema: draftTransactionSchema,
-    async execute(ctx, raw) {
-      const draft = draftTransactionSchema.parse(raw);
-      return {
-        data: {
-          rascunho: draft,
-          aviso:
-            "Rascunho criado. O usuário precisa revisar e confirmar no formulário para o lançamento existir.",
-        },
-        summary: `Rascunho: ${draft.description} (${draft.amount})`,
-        structured: {
-          draft: {
-            ...draft,
-            draftId: crypto.randomUUID(),
-            workspaceId: ctx.workspaceId,
-          },
-        },
       };
     },
   },

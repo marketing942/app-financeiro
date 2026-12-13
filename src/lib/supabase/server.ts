@@ -1,14 +1,24 @@
 import { cache } from "react";
 import { createServerClient } from "@supabase/ssr";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 
-export async function createClient() {
+import { aiActor } from "@/lib/ai/actor";
+
+export async function createClient(options?: {
+  headers?: Record<string, string>;
+}): Promise<SupabaseClient> {
+  // Dentro de uma ação de IA, vale o cliente preparado por quem a executa.
+  const actor = aiActor.getStore();
+  if (actor) return actor.supabase;
+
   const cookieStore = await cookies();
 
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      global: { headers: options?.headers },
       cookies: {
         getAll() {
           return cookieStore.getAll();
