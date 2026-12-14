@@ -17,6 +17,9 @@ const HIDDEN_TOOLS = new Set(["gerar_dados_de_grafico", "consultar_cotacoes"]);
 const RECONNECT =
   "Desative em Configurações > Conexões com IA e conecte novamente.";
 
+// Respostas do Auth para sessão que não existe mais. Falha de rede não entra.
+const ENDED = [400, 401, 403, 404];
+
 export async function openConnectorSession(
   token: string
 ): Promise<{ error: string } | { session: ConnectorSession }> {
@@ -29,6 +32,15 @@ export async function openConnectorSession(
   // sessão do site não tem client_id e não passaria pelas restrições de IA.
   if (error || !claims?.sub || !clientId) {
     return { error: "Token inválido ou expirado." };
+  }
+
+  // A assinatura do token continua válida depois que a sessão é encerrada.
+  // Sem isto, a IA entraria e cada comando falharia como "sem permissão".
+  const { error: sessionError } = await supabase.auth.getUser(token);
+  if (sessionError && ENDED.includes(sessionError.status ?? 0)) {
+    return {
+      error: "A sessão desta conexão foi encerrada. Conecte novamente.",
+    };
   }
 
   const { data: connection } = await supabase

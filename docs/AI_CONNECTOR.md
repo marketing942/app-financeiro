@@ -17,6 +17,12 @@ permissões dela.
 4. Na tela **Conectar uma IA**, escolhe o espaço e o acesso (fazer tudo o que
    faz no site, ou somente consultar) e toca em **Autorizar**.
 
+A conexão **não tem prazo**: o token dura 1 hora e a IA o renova sozinha. Ela
+só termina se a pessoa desconectar, trocar a senha ou se o Supabase encerrar a
+sessão. **Sair** do site encerra só aquele aparelho (antes encerrava todas as
+sessões e derrubava as IAs). Se a sessão for encerrada, o conector responde
+401 para a IA pedir login de novo.
+
 Para cortar o acesso: **Desconectar** na mesma tela. O dono do espaço também
 vê e desconecta as IAs dos outros membros.
 

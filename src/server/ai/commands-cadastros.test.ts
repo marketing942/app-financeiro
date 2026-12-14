@@ -257,6 +257,11 @@ const CASES: [string, Record<string, unknown>, string][] = [
   ],
   [
     "arquivar_ou_excluir",
+    { tipo: "divida", acao: "excluir", nome: "Carro" },
+    "soft_delete_liability",
+  ],
+  [
+    "arquivar_ou_excluir",
     { tipo: "rendimento", acao: "excluir", id: ID },
     "soft_delete_yield",
   ],

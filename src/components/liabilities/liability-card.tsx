@@ -5,6 +5,7 @@ import { Calculator, HandCoins, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import {
+  deleteLiability,
   registerLiabilityPayment,
   simulatePayoff,
 } from "@/server/liabilities/actions";
@@ -25,6 +26,7 @@ import { formatDateBR } from "@/lib/finance/labels";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ConfirmDeleteButton } from "@/components/confirm-delete-button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -204,6 +206,15 @@ export function LiabilityCard({
           <Badge variant={LIABILITY_STATUS_VARIANTS[liability.status]}>
             {LIABILITY_STATUS_LABELS[liability.status]}
           </Badge>
+          {canManage && (
+            <ConfirmDeleteButton
+              title={`Excluir “${liability.name}”?`}
+              description="A dívida e as parcelas em aberto saem do sistema. Pagamentos já feitos continuam no histórico."
+              successMessage="Dívida excluída."
+              ariaLabel={`Excluir a dívida ${liability.name}`}
+              onConfirm={() => deleteLiability({ liabilityId: liability.id })}
+            />
+          )}
         </div>
 
         {pct !== null && (

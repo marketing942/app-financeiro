@@ -37,6 +37,9 @@ Proteções específicas:
 - **Permissões granulares**: `app.has_permission()` combina defaults do papel
   (`role_permissions`) + overrides (`workspace_members.permissions`).
 
+- **Sair** encerra só a sessão do aparelho (`scope: "local"`); quem perder um
+  aparelho troca a senha.
+
 ### Acesso por IA
 
 - IA externa entra por OAuth 2.1; o banco a reconhece pela claim `client_id`

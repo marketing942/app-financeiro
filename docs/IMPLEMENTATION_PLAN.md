@@ -333,3 +333,13 @@ Pendências reais:
 
 Pendências reais: nenhum comando novo foi testado com login real e Supabase de
 verdade (roteiro em `AI_CONNECTOR.md` §8).
+
+## Queda das IAs e exclusão de dívida (2026-12-14)
+
+- **Sair** passa a encerrar só o aparelho; o padrão do Supabase encerrava
+  também o login das IAs. O conector recusa sessão encerrada (antes os
+  comandos falhavam como "sem permissão").
+- Excluir dívida, na tela e pela IA (migração 0029, aplicar no Supabase). Sai o
+  que não foi pago; pagamentos feitos ficam.
+- Pendências reais: a causa da queda foi deduzida do código do Supabase Auth,
+  sem acesso aos registros de login; bens seguem sem exclusão.

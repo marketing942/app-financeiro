@@ -135,7 +135,9 @@ export async function signUp(
 
 export async function signOut(nextPath?: string): Promise<void> {
   const supabase = await createClient();
-  await supabase.auth.signOut();
+  // Só este aparelho. O padrão do Supabase encerra todas as sessões, o que
+  // derrubava as IAs conectadas a cada "Sair".
+  await supabase.auth.signOut({ scope: "local" });
   revalidatePath("/", "layout");
   const next = nextPath ? safeInternalPath(nextPath) : undefined;
   redirect(next ? `/login?next=${encodeURIComponent(next)}` : "/login");

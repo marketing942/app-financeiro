@@ -306,6 +306,163 @@ describe.skipIf(!databaseUrl)("Acesso completo da IA", () => {
     });
   });
 
+  // Dívida de 10 parcelas com a primeira já paga, cadastrada pela pessoa.
+  async function newDebt(c: PoolClient, { paid = true } = {}) {
+    const debt = (
+      await one(
+        c,
+        `insert into liabilities (workspace_id, name, purpose_classification,
+           original_amount, current_balance, installment_count,
+           installment_amount, created_by)
+         values ($1, 'Lote 02', 'commercial_project', 1000, 1000, 10, 100, $2)
+         returning id`,
+        [workspaceId, userId]
+      )
+    ).id;
+    const series = await one(
+      c,
+      `insert into transaction_series (workspace_id, kind, nature, description,
+         frequency, total_amount, installment_count, first_due_date,
+         purpose_classification, liability_id, created_by)
+       values ($1, 'installment', 'debt_payment', 'Parcela', 'monthly', 1000,
+         10, '2027-01-10', 'commercial_project', $2, $3)
+       returning id`,
+      [workspaceId, debt, userId]
+    );
+    await c.query(`select generate_series_transactions($1, '2027-12-31')`, [
+      series.id,
+    ]);
+    if (paid) {
+      await c.query(
+        `update transactions set status = 'realized', actual_amount = 100,
+         realized_date = due_date
+        where liability_id = $1 and installment_number = 1`,
+        [debt]
+      );
+    }
+    return debt as string;
+  }
+
+  const debtState = (c: PoolClient, debt: string) =>
+    one(
+      c,
+      `select
+         (select count(*) from liabilities where id = $1)::int as dividas,
+         (select count(*) from transactions
+           where liability_id = $1 and deleted_at is null)::int as parcelas`,
+      [debt]
+    );
+
+  it("exclui uma dívida, mantém o que foi pago e desfaz", async () => {
+    await scenario(async (c) => {
+      const debt = await newDebt(c);
+      const action = await aiDoes(c, () =>
+        c.query(`select soft_delete_liability($1)`, [debt])
+      );
+      expect(await debtState(c, debt)).toEqual({ dividas: 0, parcelas: 1 });
+      expect(await undo(c, action)).toBe("aceito");
+      expect(await debtState(c, debt)).toEqual({ dividas: 1, parcelas: 10 });
+    });
+  });
+
+  it("não deixa excluir dívida sem permissão nem em conexão de leitura", async () => {
+    const [assistantId] = await createUser("assistant2-f20@teste.com");
+    await scenario(async (c) => {
+      const debt = await newDebt(c);
+      await c.query("reset role");
+      await c.query(
+        `insert into workspace_members (workspace_id, user_id, role)
+         values ($1, $2, 'assistant')`,
+        [workspaceId, assistantId]
+      );
+      await c.query("set local role authenticated");
+      const sql = `select soft_delete_liability($1)`;
+      await asPerson(c, assistantId);
+      expect(await refused(c, sql, [debt])).toMatch(/not_authorized/);
+      await asAi(c, READER);
+      expect(await refused(c, sql, [debt])).toMatch(/not_authorized/);
+    });
+  });
+
+  it("nenhuma função de excluir ou refazer é barrada para a IA", async () => {
+    await scenario(async (c) => {
+      const investment = (await newInvestment(c)).id;
+      const account = (
+        await one(
+          c,
+          `insert into financial_accounts (workspace_id, name, type, created_by)
+           values ($1, 'Velha', 'checking', $2) returning id`,
+          [workspaceId, userId]
+        )
+      ).id;
+      const project = (
+        await one(
+          c,
+          `insert into business_projects (workspace_id, name, type, created_by)
+           values ($1, 'Antigo', 'construction_for_sale', $2) returning id`,
+          [workspaceId, userId]
+        )
+      ).id;
+      const earning = (
+        await one(
+          c,
+          `insert into investment_yields (workspace_id, investment_id,
+             competence_month, amount, created_by)
+           values ($1, $2, '2027-03-01', 5, $3) returning id`,
+          [workspaceId, investment, userId]
+        )
+      ).id;
+      await c.query(`select create_net_worth_snapshot($1, '2027-04-30')`, [
+        workspaceId,
+      ]);
+      const snapshot = (
+        await one(
+          c,
+          `select id from net_worth_snapshots
+            where workspace_id = $1 and snapshot_date = '2027-04-30'`,
+          [workspaceId]
+        )
+      ).id;
+      const bill = async () =>
+        (
+          await one(
+            c,
+            `insert into transactions (workspace_id, nature, description,
+               category_id, planned_amount, competence_month, due_date, status,
+               created_by)
+             values ($1, 'consumer_expense', 'Água', $2, 10, '2027-03-01',
+               '2027-03-15', 'planned', $3) returning id`,
+            [workspaceId, categoryId, userId]
+          )
+        ).id;
+      const single = await bill();
+      const another = await bill();
+      const debt = await newDebt(c, { paid: false });
+      const series = await one(
+        c,
+        `select series_id as id from transactions
+          where liability_id = $1 limit 1`,
+        [debt]
+      );
+
+      await asAi(c);
+      const calls: [string, unknown[]][] = [
+        [`select soft_delete_account($1)`, [account]],
+        [`select soft_delete_yield($1)`, [earning]],
+        [`select soft_delete_investment($1)`, [investment]],
+        [`select soft_delete_project($1)`, [project]],
+        [`select delete_net_worth_snapshot($1)`, [snapshot]],
+        [`select soft_delete_transaction($1)`, [single]],
+        [`select soft_delete_series_from($1)`, [another]],
+        [`select remove_series_for_rebuild($1)`, [series.id]],
+        [`select recompute_alerts($1)`, [workspaceId]],
+      ];
+      for (const [sql, params] of calls) {
+        expect([sql, await refused(c, sql, params)]).toEqual([sql, "aceito"]);
+      }
+    });
+  });
+
   it("desfaz a avaliação e a venda de um bem", async () => {
     await scenario(async (c) => {
       const asset = await one(

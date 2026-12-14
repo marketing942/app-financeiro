@@ -217,6 +217,33 @@ export async function updateLiability(input: unknown): Promise<ActionResult> {
   return { success: true };
 }
 
+export async function deleteLiability(input: unknown): Promise<ActionResult> {
+  const parsed = z.object({ liabilityId: z.string().uuid() }).safeParse(input);
+  if (!parsed.success) return { error: "Dívida não encontrada." };
+  const ctx = await requireContext();
+  if (
+    !ctx ||
+    !resolvePermission(
+      ctx.workspace.role,
+      ctx.workspace.permissions,
+      "edit_liabilities"
+    )
+  ) {
+    return { error: "Você não tem permissão para gerenciar dívidas." };
+  }
+
+  const { data, error } = await ctx.supabase.rpc("soft_delete_liability", {
+    p_liability: parsed.data.liabilityId,
+  });
+  if (error?.message.includes("not_authorized")) {
+    return { error: "Excluir dívida exige permissão de excluir lançamentos." };
+  }
+  if (error || !data) return { error: GENERIC_ERROR };
+
+  revalidatePath("/", "layout");
+  return { success: true };
+}
+
 const PAYMENT_DESCRIPTIONS = {
   installment: "Pagamento",
   extra: "Amortização",

@@ -57,7 +57,11 @@ import {
   updateInvestment,
   updateReserveSettings,
 } from "@/server/investments/actions";
-import { createLiability, updateLiability } from "@/server/liabilities/actions";
+import {
+  createLiability,
+  deleteLiability,
+  updateLiability,
+} from "@/server/liabilities/actions";
 import {
   addProjectTransaction,
   addStage,
@@ -498,7 +502,7 @@ const salvarDivida = command({
   name: "salvar_divida",
   title: "Cadastrar ou editar dívida/financiamento",
   description:
-    "Cadastra uma dívida (sem o campo divida) ou edita a informada. Finalidade: só consumo_proprio entra nos 20% da regra 50/20/30 — pergunte se não estiver claro. Com parcelas, valor_parcela e primeiro_vencimento, as parcelas são criadas. Na edição, valor original, número de parcelas e datas não mudam.",
+    "Cadastra uma dívida (sem o campo divida) ou edita a informada. Finalidade: só consumo_proprio entra nos 20% da regra 50/20/30 — pergunte se não estiver claro. Com parcelas, valor_parcela e primeiro_vencimento, as parcelas são criadas. Dívida que já vinha sendo paga: informe o primeiro vencimento real (no passado) e o total de parcelas, depois marque as já pagas com a data de cada vencimento. Na edição, valor original, número de parcelas e datas não mudam: para corrigir, exclua (arquivar_ou_excluir) e cadastre de novo.",
   schema: z.object({
     divida: z.string().optional().describe("Nome da dívida a editar"),
     nome: z.string().max(100).optional(),
@@ -1120,6 +1124,7 @@ const REMOVABLE = [
   "cartao",
   "categoria",
   "investimento",
+  "divida",
   "meta",
   "projeto",
   "rendimento",
@@ -1131,6 +1136,7 @@ const ACTIONS_BY_TYPE: Record<(typeof REMOVABLE)[number], string[]> = {
   cartao: ["arquivar", "reativar", "excluir"],
   categoria: ["arquivar", "reativar", "excluir"],
   investimento: ["arquivar", "reativar", "excluir"],
+  divida: ["excluir"],
   meta: ["arquivar"],
   projeto: ["excluir"],
   rendimento: ["excluir"],
@@ -1141,7 +1147,7 @@ const arquivarOuExcluir = command({
   name: "arquivar_ou_excluir",
   title: "Arquivar, reativar ou excluir um cadastro",
   description:
-    "Arquivar só esconde das listas; excluir remove. Confirme com a pessoa antes de excluir. Metas só arquivam; projetos, rendimentos e fotos do patrimônio só excluem; dívidas e bens não têm exclusão no sistema. Para rendimento e foto use o id de ver_cadastros.",
+    "Arquivar só esconde das listas; excluir remove. Confirme com a pessoa antes de excluir. Metas só arquivam; projetos, rendimentos e fotos do patrimônio só excluem; excluir dívida remove também as parcelas em aberto (pagamentos feitos ficam); bens não têm exclusão no sistema. Para rendimento e foto use o id de ver_cadastros.",
   schema: z.object({
     tipo: z.enum(REMOVABLE),
     acao: z.enum(["arquivar", "reativar", "excluir"]),
@@ -1197,6 +1203,7 @@ const arquivarOuExcluir = command({
         remove
           ? deleteInvestment({ investmentId: item.id })
           : setInvestmentArchived({ investmentId: item.id }, archived),
+      divida: () => deleteLiability({ liabilityId: item.id }),
       meta: () => archiveGoal({ goalId: item.id }),
       projeto: () => deleteProject({ projectId: item.id }),
     }[tipo];

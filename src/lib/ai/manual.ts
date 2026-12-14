@@ -68,7 +68,11 @@ Cada cartão tem dia de fechamento e dia de vencimento.
 - excluir_lancamento com incluir_proximos=true apaga aquela e as seguintes. Parcelas já pagas são preservadas.`,
 
   dividas_e_financiamentos: `# Dívidas e financiamentos
-Dívida tem área própria: credor, valor original (sem juros), saldo devedor, valor pago, parcelas e próximo vencimento. Cadastrar ou editar: salvar_divida. O sistema não exclui dívidas.
+Dívida tem área própria: credor, valor original (sem juros), saldo devedor, valor pago, parcelas e próximo vencimento. Cadastrar ou editar: salvar_divida.
+
+Dívida que já vinha sendo paga: cadastre com o primeiro vencimento real e o total de parcelas (ex.: 60), depois marque as já pagas (marcar_como_pago) com a data de cada vencimento. Assim a próxima aparece com o número certo (ex.: 14/60).
+
+Cadastro errado (número de parcelas, datas, valor): exclua com arquivar_ou_excluir e cadastre de novo. A exclusão tira as parcelas em aberto e mantém os pagamentos feitos.
 Finalidade: consumo próprio, investimento, projeto comercial ou outra. SÓ consumo próprio entra nos 20% da regra 50/20/30.
 Pagar (pagar_divida):
 - parcela: dívida sem parcelas programadas. Se houver parcelas programadas, pague a parcela com listar_lancamentos (tipo divida) + marcar_como_pago.
