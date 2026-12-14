@@ -40,10 +40,11 @@ Proteções específicas:
 ### Acesso por IA
 
 - IA externa entra por OAuth 2.1; o banco a reconhece pela claim `client_id`
-  e a limita ao espaço autorizado, sem acesso a conta, membros, dados de
-  pagamento, auditoria ou conversas; por conta própria ela só grava o que pode
-  ser desfeito: lançamentos, repetições e pagamentos parciais (migração 0027).
-  Detalhes em `AI_CONNECTOR.md` §3.
+  e a limita ao espaço autorizado, com as permissões da pessoa. Ela faz o que a
+  pessoa faz no site, inclusive membros, e vê dados de pagamento salvos (riscos
+  aceitos pelo proprietário em 2026-12-13). Não exclui a conta, não troca senha
+  ou e-mail e não muda o próprio acesso (migrações 0027 e 0028). Detalhes em
+  `AI_CONNECTOR.md` §3.
 - A Nylo usa o login da própria pessoa; o que a limita é a lista de comandos.
 - Toda escrita de IA é registrada com antes e depois, e pode ser desfeita.
 
@@ -72,7 +73,9 @@ Proteções específicas:
 - Listagens usam view mascarada; dados completos apenas após ação explícita
   do usuário com permissão `view_full_payment_data` (owner sempre), com
   registro em auditoria.
-- Nada de dados sensíveis no prompt da Nylo (mascaramento antes do envio).
+- Dados de pagamento vão para a IA (Nylo ou externa) só quando ela pede pelo
+  comando `ver_dados_de_pagamento`, que exige a mesma permissão da tela e
+  registra em auditoria. As listagens dela não os trazem.
 
 ## 6. Rate limiting e antiabuso
 

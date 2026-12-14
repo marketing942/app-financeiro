@@ -3,8 +3,13 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { aiActor } from "@/lib/ai/actor";
-import { changedRows, type ChangedRow } from "@/server/ai/changes";
-import type { AiCommand } from "@/server/ai/commands";
+import {
+  changedRecords,
+  changedRows,
+  type ChangedRecord,
+  type ChangedRow,
+} from "@/server/ai/changes";
+import type { AiCommand } from "@/server/ai/command";
 import { CommandError, type AiContext } from "@/server/ai/context";
 import type { WorkspaceSummary } from "@/server/workspaces/queries";
 
@@ -23,6 +28,7 @@ export type CommandOutcome =
       summary: string;
       actionId: string | null;
       changes: ChangedRow[];
+      records: ChangedRecord[];
     }
   | { ok: false; error: string; actionId: string | null };
 
@@ -55,8 +61,11 @@ export async function executeCommand(
   if (!command.write) {
     try {
       const supabase = await session.createClient();
-      const result = await command.run({ ...base, supabase }, input ?? {});
-      return { ok: true, ...result, actionId: null, changes: [] };
+      const result = await aiActor.run(
+        { supabase, workspace: session.workspace },
+        () => command.run({ ...base, supabase }, input ?? {})
+      );
+      return { ok: true, ...result, actionId: null, changes: [], records: [] };
     } catch (error) {
       return { ok: false, error: errorText(error), actionId: null };
     }
@@ -75,6 +84,7 @@ export async function executeCommand(
   const supabase = await session.createClient({
     "x-ai-action": actionId,
     "x-ai-tool": command.name,
+    "x-ai-workspace": session.workspace.id,
   });
 
   const { count } = await supabase
@@ -110,8 +120,11 @@ export async function executeCommand(
   });
   if (sealError) console.error("[ia] falha ao fechar a ação:", sealError);
 
-  const { total, changes } = await describeChanges(supabase, actionId);
-  const recorded = total > 0 ? actionId : null;
+  const { total, changes, records, written } = await describeChanges(
+    supabase,
+    actionId
+  );
+  const recorded = written ? actionId : null;
 
   if (failure !== null || !result) {
     return { ok: false, error: failure ?? "Falha.", actionId: recorded };
@@ -125,22 +138,32 @@ export async function executeCommand(
     summary,
     actionId: recorded,
     changes,
+    records,
   };
 }
 
 async function describeChanges(
   supabase: SupabaseClient,
   actionId: string
-): Promise<{ total: number; changes: ChangedRow[] }> {
+): Promise<{
+  total: number;
+  changes: ChangedRow[];
+  records: ChangedRecord[];
+  written: boolean;
+}> {
   const { data } = await supabase
     .from("ai_action_changes")
-    .select("row_id, op, before, after")
+    .select("table_name, row_id, op, before, after")
     .eq("action_id", actionId)
-    .eq("table_name", "transactions")
     .order("id", { ascending: true });
-  const changes = changedRows(data ?? []);
+  const journal = data ?? [];
+  const changes = changedRows(
+    journal.filter((c) => c.table_name === "transactions")
+  );
   return {
     total: changes.length,
     changes: changes.slice(0, MAX_LISTED_CHANGES),
+    records: changedRecords(journal).slice(0, MAX_LISTED_CHANGES),
+    written: journal.length > 0,
   };
 }

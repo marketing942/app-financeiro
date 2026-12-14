@@ -141,10 +141,13 @@ describe.skipIf(!databaseUrl)("Patrimônio (Fase 7)", () => {
     });
 
     await withUser(assistant, async (c) => {
-      await expectDenied(c, /row-level security/,
+      await expectDenied(
+        c,
+        /row-level security/,
         `insert into assets (workspace_id, name, type, purchase_value, current_value)
          values ($1, 'Invasão', 'vehicle', 10, 10)`,
-        [owner.workspaceId]);
+        [owner.workspaceId]
+      );
     });
   });
 
@@ -257,20 +260,23 @@ describe.skipIf(!databaseUrl)("Patrimônio (Fase 7)", () => {
       expect(snap.rows[0].net_worth).toBe("80000.00");
 
       // Escrita direta na tabela de snapshots é negada.
-      await expectDenied(c, /permission denied|row-level security/,
+      await expectDenied(
+        c,
+        /permission denied|row-level security/,
         `insert into net_worth_snapshots (workspace_id, snapshot_date,
            gross_worth, total_liabilities, net_worth, investments_total, cash_total)
          values ($1, '2027-02-28', 1, 1, 0, 0, 0)`,
-        [owner.workspaceId]);
+        [owner.workspaceId]
+      );
     });
   });
 
   it("venda: entra no caixa, arquiva o ativo, preserva histórico e sai do bruto", async () => {
     await withUser(owner, async (c) => {
-      await c.query(`select sell_asset($1, 400000.00, '2027-02-15', $2, 15000.00)`, [
-        houseId,
-        accountId,
-      ]);
+      await c.query(
+        `select sell_asset($1, 400000.00, '2027-02-15', $2, 15000.00)`,
+        [houseId, accountId]
+      );
 
       const asset = await c.query(
         `select status, sale_value, purchase_value from assets where id = $1`,
@@ -303,8 +309,12 @@ describe.skipIf(!databaseUrl)("Patrimônio (Fase 7)", () => {
 
     // Assistente não vende (exige edit_assets).
     await withUser(assistant, async (c) => {
-      await expectDenied(c, /not_authorized|asset_already_sold/,
-        `select sell_asset($1, 1, current_date)`, [houseId]);
+      await expectDenied(
+        c,
+        /not_authorized|asset_already_sold/,
+        `select sell_asset($1, 1, current_date)`,
+        [houseId]
+      );
     });
   });
 });

@@ -186,7 +186,7 @@ export function canDelete(ctx: AiContext): boolean {
 }
 
 export const TRANSACTION_COLUMNS =
-  "id, nature, description, status, planned_amount, actual_amount, due_date, purchase_date, category_id, account_id, payment_method_id, installment_number, installment_count, series_id, income_class, gross_amount_planned, tax_amount_planned, social_security_amount_planned, fee_amount_planned, commission_amount_planned, other_deductions_amount_planned, note";
+  "id, nature, description, status, planned_amount, actual_amount, due_date, purchase_date, category_id, account_id, payment_method_id, installment_number, installment_count, series_id, income_class, gross_amount_planned, tax_amount_planned, social_security_amount_planned, fee_amount_planned, commission_amount_planned, other_deductions_amount_planned, note, payment_instruction_id";
 
 export type TransactionRecord = Record<string, unknown> & {
   id: string;

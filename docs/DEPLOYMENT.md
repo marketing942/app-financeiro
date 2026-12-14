@@ -4,21 +4,21 @@
 
 `.env.example` (criado na Fase 1) documenta todas — sem valores reais:
 
-| variável                        | escopo               | descrição                                     |
-| ------------------------------- | -------------------- | --------------------------------------------- |
-| `NEXT_PUBLIC_SUPABASE_URL`      | cliente+servidor     | URL do projeto Supabase                       |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | cliente+servidor     | chave pública (RLS decide o acesso)           |
-| `SUPABASE_SERVICE_ROLE_KEY`     | **somente servidor** | rotinas administrativas/cron; nunca no bundle |
-| `NEXT_PUBLIC_APP_URL`           | cliente+servidor     | URL canônica do app (links de convite/e-mail) |
-| `ANTHROPIC_API_KEY`             | **somente servidor** | chave da Anthropic/Claude (`sk-ant-...`)      |
-| `ANTHROPIC_MODEL`               | servidor             | modelo da Nylo (padrão `claude-opus-4-8`)     |
-| `NYLO_DAILY_MESSAGE_LIMIT`      | servidor             | teto de mensagens/usuário/dia (padrão 100)    |
-| `ANTHROPIC_INPUT_COST_PER_MTOK` | servidor             | custo USD/1M tokens de entrada (opcional)     |
-| `ANTHROPIC_OUTPUT_COST_PER_MTOK`| servidor             | custo USD/1M tokens de saída (opcional)       |
-| `APP_ENCRYPTION_KEY`            | **somente servidor** | criptografia de campos sensíveis              |
-| `MARKET_DATA_PROVIDER`          | servidor             | provedor de cotações (vazio = desativado)     |
-| `CRON_SECRET`                   | servidor             | autenticação dos endpoints de cron            |
-| `AI_ALLOWED_REDIRECT_HOSTS`     | servidor             | domínios extras de IA aceitos (opcional)      |
+| variável                         | escopo               | descrição                                     |
+| -------------------------------- | -------------------- | --------------------------------------------- |
+| `NEXT_PUBLIC_SUPABASE_URL`       | cliente+servidor     | URL do projeto Supabase                       |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY`  | cliente+servidor     | chave pública (RLS decide o acesso)           |
+| `SUPABASE_SERVICE_ROLE_KEY`      | **somente servidor** | rotinas administrativas/cron; nunca no bundle |
+| `NEXT_PUBLIC_APP_URL`            | cliente+servidor     | URL canônica do app (links de convite/e-mail) |
+| `ANTHROPIC_API_KEY`              | **somente servidor** | chave da Anthropic/Claude (`sk-ant-...`)      |
+| `ANTHROPIC_MODEL`                | servidor             | modelo da Nylo (padrão `claude-opus-4-8`)     |
+| `NYLO_DAILY_MESSAGE_LIMIT`       | servidor             | teto de mensagens/usuário/dia (padrão 100)    |
+| `ANTHROPIC_INPUT_COST_PER_MTOK`  | servidor             | custo USD/1M tokens de entrada (opcional)     |
+| `ANTHROPIC_OUTPUT_COST_PER_MTOK` | servidor             | custo USD/1M tokens de saída (opcional)       |
+| `APP_ENCRYPTION_KEY`             | **somente servidor** | criptografia de campos sensíveis              |
+| `MARKET_DATA_PROVIDER`           | servidor             | provedor de cotações (vazio = desativado)     |
+| `CRON_SECRET`                    | servidor             | autenticação dos endpoints de cron            |
+| `AI_ALLOWED_REDIRECT_HOSTS`      | servidor             | domínios extras de IA aceitos (opcional)      |
 
 Regra: segredos jamais com prefixo `NEXT_PUBLIC_`; jamais commitados.
 
@@ -46,7 +46,7 @@ POR WORKSPACE no banco (`workspace_settings.nylo_retention_days` /
 6. Desenvolvimento local: `supabase start` (Docker) + `supabase db reset`.
    Testes de RLS: `npm run test:rls` (sobe um PostgreSQL local próprio).
 
-**Conector de IA**: além da migração 0027, ligar o servidor OAuth 2.1 (ver
+**Conector de IA**: além das migrações 0027 e 0028, ligar o servidor OAuth 2.1 (ver
 `AI_CONNECTOR.md` §6).
 
 ## 3. Vercel

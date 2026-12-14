@@ -42,9 +42,11 @@ alteração de código neste repositório.
 10. **IA (Nylo e conector externo) grava somente pelos comandos de
     `src/server/ai/`**, a pedido da pessoa, com as permissões dela e a
     validação do servidor; toda alteração entra no histórico e pode ser
-    desfeita. IA não acessa segredos nem dados de pagamento, não mexe em
-    conta, acessos ou cadastros, não executa pagamentos reais, não inventa
-    dados nem cotações, não promete rentabilidade.
+    desfeita. Ela faz o que a pessoa faz no site, inclusive membros, e pode
+    ver dados de pagamento salvos (decisão do proprietário em 2026-12-13).
+    IA não exclui a conta, não vê nem troca senha ou e-mail, não muda o
+    próprio acesso, não acessa segredos do sistema, não executa pagamentos
+    reais, não inventa dados nem cotações, não promete rentabilidade.
 11. **Sem mocks em produção.** Sem autenticação simulada, sem localStorage
     como banco, sem funções falsas em fluxos declarados como concluídos.
 12. **Auditoria** (`audit_logs`) para toda operação sensível (CRUD financeiro,

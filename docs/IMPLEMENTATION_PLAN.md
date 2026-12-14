@@ -211,6 +211,7 @@ Aceite: os 33 critérios de aceite do projeto verificados um a um.
 Pendências reais: fluxos autenticados (criar já paga, quitar, abas do
 Dashboard) não foram exercitados contra um Supabase real; quitar após parciais
 usa duas escritas (se a segunda falhar, basta quitar de novo com valor 0).
+
 - Lista de despesas compactada (duas linhas de texto por lançamento).
 - Parciais sobrevivem a adiar/reativar (migração 0022; precisa ser aplicada
   no Supabase de produção, e corrige os registros já afetados).
@@ -236,7 +237,6 @@ usa duas escritas (se a segunda falhar, basta quitar de novo com valor 0).
 
 Pendências reais: editar uma despesa não troca o cartão; não há tela de
 fatura detalhada (só o resumo e o pagamento em lote); fluxo logado não testado.
-
 
 ## Auditoria geral (2026-12-12)
 
@@ -317,3 +317,19 @@ Pendências reais:
 - ChatGPT para contas pessoais exigiria publicação no diretório da OpenAI.
 - WhatsApp descartado pelo proprietário.
 
+## IA faz tudo o que a pessoa faz (2026-12-13)
+
+- Novos comandos: cadastros (contas, cartões, categorias, dívidas,
+  investimentos, reserva, bens, metas, projetos), arquivar/excluir, membros,
+  perfil, alertas, duplicar, editar série e ver dados de pagamento.
+- Migração 0028: libera essas escritas, amplia histórico e desfazer e
+  desconecta as IAs já autorizadas. Precisa ser aplicada no Supabase **antes**
+  do deploy.
+- Riscos aceitos pelo proprietário: IA gerencia membros e vê Pix e dados
+  bancários (`AI_CONNECTOR.md` §3). Substitui a pendência "IA não cria nem
+  edita cadastros" da seção anterior.
+- Fora: excluir a conta, senha e e-mail, acesso das IAs, preferências,
+  transferências (não há tela).
+
+Pendências reais: nenhum comando novo foi testado com login real e Supabase de
+verdade (roteiro em `AI_CONNECTOR.md` §8).

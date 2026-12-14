@@ -48,25 +48,25 @@ apoio ao assistente humano; lista de vencimentos.
 
 Todas com schema Zod → JSON Schema, executadas **no servidor**:
 
-| ferramenta                     | fonte de dados                                   |
-| ------------------------------ | ------------------------------------------------ |
-| `obter_resumo_financeiro`      | `monthly_cashflow` + `income_statement`          |
-| `comparar_previsto_realizado`  | `monthly_cashflow`                               |
-| `analisar_receitas`            | `income_statement` + transações income           |
-| `analisar_despesas`            | `category_spend`                                 |
-| `analisar_financiamentos`      | transações financing + liabilities               |
-| `analisar_regra_50_20_30`      | `rule_50_20_30`                                  |
-| `consultar_investimentos`      | investments + contributions                      |
-| `consultar_dividas`            | liabilities + payments                           |
-| `consultar_patrimonio`         | `net_worth_current` + snapshots                  |
-| `consultar_metas`              | `goal_progress`                                  |
-| `consultar_projetos`           | `project_financials`                             |
-| `listar_vencimentos`           | `upcoming_payments`                              |
-| `gerar_dados_de_grafico`       | agrega das views (Structured Output p/ Recharts) |
-| `gerar_relatorio`              | mesmas views dos relatórios                      |
-| `simular_meta`                 | motor de metas com parâmetros hipotéticos        |
-| `simular_quitacao`             | amortização sobre liabilities                    |
-| `simular_aporte`               | projeção de saldo/reserva                        |
+| ferramenta                    | fonte de dados                                   |
+| ----------------------------- | ------------------------------------------------ |
+| `obter_resumo_financeiro`     | `monthly_cashflow` + `income_statement`          |
+| `comparar_previsto_realizado` | `monthly_cashflow`                               |
+| `analisar_receitas`           | `income_statement` + transações income           |
+| `analisar_despesas`           | `category_spend`                                 |
+| `analisar_financiamentos`     | transações financing + liabilities               |
+| `analisar_regra_50_20_30`     | `rule_50_20_30`                                  |
+| `consultar_investimentos`     | investments + contributions                      |
+| `consultar_dividas`           | liabilities + payments                           |
+| `consultar_patrimonio`        | `net_worth_current` + snapshots                  |
+| `consultar_metas`             | `goal_progress`                                  |
+| `consultar_projetos`          | `project_financials`                             |
+| `listar_vencimentos`          | `upcoming_payments`                              |
+| `gerar_dados_de_grafico`      | agrega das views (Structured Output p/ Recharts) |
+| `gerar_relatorio`             | mesmas views dos relatórios                      |
+| `simular_meta`                | motor de metas com parâmetros hipotéticos        |
+| `simular_quitacao`            | amortização sobre liabilities                    |
+| `simular_aporte`              | projeção de saldo/reserva                        |
 
 As que gravam são os comandos de `src/server/ai/commands.ts`, os mesmos do
 conector externo (lista em `AI_CONNECTOR.md` §4).
@@ -78,8 +78,8 @@ Contrato obrigatório de cada ferramenta:
    com o cliente Supabase do usuário (RLS aplicado); 5. usa schema Zod de
    entrada e saída; 6. limita registros (máx. 100 linhas por chamada);
 2. registra em `ai_tool_calls` + `audit_logs` quando relevante; 8. jamais
-   retorna dados de outro espaço; 9. mascara dados sensíveis (instruções de
-   pagamento saem sempre mascaradas para o modelo).
+   retorna dados de outro espaço; 9. não inclui
+   dados de pagamento, salvo pelo comando `ver_dados_de_pagamento`.
 
 ## 4. Fluxo de escrita (direto, com desfazer)
 
@@ -102,8 +102,9 @@ podem ser confirmados.
 
 - Chave Anthropic apenas no servidor; nenhum segredo no bundle do cliente.
 - Minimização de dados: apenas agregados e registros necessários à pergunta;
-  **nunca** enviar senhas, tokens, CVV, credenciais bancárias, chaves Pix
-  completas ou linhas digitáveis (mascarados antes do prompt).
+  **nunca** enviar senhas, tokens, CVV nem credenciais. Chaves Pix, dados
+  bancários e linhas digitáveis salvos só vão quando pedidos (decisão do
+  proprietário em 2026-12-13) e ficam no histórico da conversa.
 - Rate limiting por usuário e por workspace (mensagens/dia e tokens/mês,
   configuráveis; base: `ai_usage_logs`); limite de mensagens por conversa e
   de tokens por resposta.
@@ -123,10 +124,10 @@ podem ser confirmados.
 
 ## 6. Limites — a Nylo NÃO pode
 
-Executar pagamentos ou Pix; comprar/vender ativos; contratar investimentos;
-criar ou editar cadastros (contas, cartões, categorias, investimentos,
-dívidas, bens, metas, projetos); alterar permissões; ignorar RLS; acessar
-segredos; prometer rentabilidade; inventar dados; inventar cotações.
+Executar pagamentos ou Pix; comprar/vender ativos de verdade; contratar
+investimentos; excluir a conta; ver ou trocar senha e e-mail; mudar o acesso
+das IAs; ignorar RLS; acessar segredos; prometer rentabilidade; inventar dados;
+inventar cotações. Cadastros e membros ela faz, com as permissões da pessoa.
 
 ### Mercado financeiro (v1 = educação)
 
@@ -163,6 +164,6 @@ há dados. O system prompt vive no servidor, versionado no código.
 - Conversas isoladas entre usuários;
 - O que a IA grava fica no histórico e pode ser desfeito
   (`tests/rls/rls-phase19.test.ts`);
-- Dados de pagamento chegam mascarados ao modelo;
+- Dados de pagamento só chegam ao modelo pelo comando próprio, com permissão;
 - Rate limit bloqueia acima do teto;
 - Simulações não gravam nada.

@@ -138,9 +138,10 @@ export default async function ConsentPage({
                 className="accent-primary mt-1"
               />
               <span>
-                Consultar, lançar, editar e excluir
+                Fazer tudo o que eu faço no site
                 <span className="text-muted-foreground block text-xs">
-                  Tudo fica no histórico e pode ser desfeito.
+                  Lançar, editar, excluir, cadastros e membros. Fica no
+                  histórico e pode ser desfeito.
                 </span>
               </span>
             </label>
@@ -156,9 +157,10 @@ export default async function ConsentPage({
           </fieldset>
 
           <p className="bg-muted rounded-md px-3 py-2 text-xs">
-            O que a IA consultar é enviado para a empresa dona dela. Ela não vê
-            sua senha, chaves Pix nem dados bancários. Só autorize se foi você
-            quem começou esta conexão.
+            O que a IA consultar é enviado para a empresa dona dela, inclusive
+            chaves Pix e dados bancários salvos. Podendo alterar, ela também
+            convida e remove membros. Ela não vê sua senha. Só autorize se foi
+            você quem começou esta conexão.
           </p>
 
           <div className="flex flex-col gap-2">

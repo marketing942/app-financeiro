@@ -1,5 +1,10 @@
 import { createClient } from "@/lib/supabase/server";
-import { changedRows, type ChangedRow } from "@/server/ai/changes";
+import {
+  changedRecords,
+  changedRows,
+  type ChangedRecord,
+  type ChangedRow,
+} from "@/server/ai/changes";
 
 export type AiConnection = {
   id: string;
@@ -23,6 +28,7 @@ export type AiActionEntry = {
   undone: boolean;
   // Do histórico do banco: o resumo acima é só o rótulo da ação.
   changes: ChangedRow[];
+  records: ChangedRecord[];
   hasMore: boolean;
   // Mexeu só em repetições ou pagamentos parciais.
   otherChanges: boolean;
@@ -99,6 +105,7 @@ export async function getAiActions(
       const changes = changedRows(
         (journal ?? []).filter((c) => c.table_name === "transactions")
       );
+      const records = changedRecords(journal ?? []);
       return {
         id: row.id,
         summary: row.summary || "Alteração",
@@ -108,8 +115,10 @@ export async function getAiActions(
         createdAt: row.created_at,
         undone: !!row.undone_at,
         changes: changes.slice(0, LISTED_CHANGES),
+        records: records.slice(0, LISTED_CHANGES),
         hasMore: changes.length > LISTED_CHANGES || (count ?? 0) > READ_CHANGES,
-        otherChanges: changes.length === 0 && (count ?? 0) > 0,
+        otherChanges:
+          changes.length === 0 && records.length === 0 && (count ?? 0) > 0,
       };
     })
   );

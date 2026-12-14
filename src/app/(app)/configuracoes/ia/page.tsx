@@ -35,6 +35,8 @@ const CHANGE_LABELS = {
   criado: "Novo",
   alterado: "Alterado",
   excluído: "Excluído",
+  arquivado: "Arquivado",
+  cancelado: "Cancelado",
 };
 
 const dateTime = new Intl.DateTimeFormat("pt-BR", {
@@ -124,9 +126,11 @@ export default async function ConexoesIaPage() {
           </div>
 
           <p className="bg-muted rounded-md px-3 py-2 text-sm">
-            O que a IA consultar é enviado para a empresa dona dela. Ela não vê
-            sua senha, chaves Pix nem dados bancários, e tudo o que alterar fica
-            no histórico abaixo, onde dá para desfazer.
+            A IA faz o que você faz no site, inclusive convidar e remover
+            membros e ver chaves Pix e dados bancários que você salvou. O que
+            ela consultar é enviado para a empresa dona dela. Ela não vê sua
+            senha nem exclui sua conta. O que alterar fica no histórico abaixo,
+            onde dá para desfazer — o que ela já viu, não.
           </p>
         </CardContent>
       </Card>
@@ -214,12 +218,18 @@ export default async function ConexoesIaPage() {
                         ? ` (${action.personName})`
                         : ""} · {dateTime.format(new Date(action.createdAt))}
                     </p>
-                    {action.changes.length > 0 ? (
+                    {action.changes.length + action.records.length > 0 ? (
                       <details className="text-muted-foreground mt-1 text-xs">
                         <summary className="cursor-pointer">
                           Ver o que mudou
                         </summary>
                         <ul className="mt-1 list-disc pl-4">
+                          {action.records.map((record, index) => (
+                            <li key={index} className="break-words">
+                              {CHANGE_LABELS[record.alteracao]}: {record.tipo}{" "}
+                              {record.nome}
+                            </li>
+                          ))}
                           {action.changes.map((change) => (
                             <li key={change.id} className="break-words">
                               {CHANGE_LABELS[change.alteracao]}:{" "}

@@ -211,29 +211,14 @@ describe.skipIf(!databaseUrl)("Conector de IA", () => {
     });
   });
 
-  it("conta, acessos e dados de pagamento ficam fora do alcance", async () => {
+  it("a IA não vê a auditoria nem muda o próprio acesso", async () => {
     await scenario(async (c) => {
-      await c.query(
-        `insert into payment_instructions (workspace_id, method, pix_key, created_by)
-         values ($1, 'pix', 'chave-secreta', $2)`,
-        [workspaceId, userId]
-      );
       await asAi(c);
-      for (const table of [
-        "payment_instructions",
-        "payment_instructions_masked",
-        "workspace_invitations",
-        "audit_logs",
-      ]) {
-        const { rows } = await c.query(`select * from ${table}`);
-        expect(`${table}:${rows.length}`).toBe(`${table}:0`);
-      }
+      expect((await c.query(`select * from audit_logs`)).rows).toEqual([]);
       for (const sql of [
-        `update profiles set full_name = 'x'`,
-        `update workspaces set name = 'x'`,
-        `update workspace_members set permissions = '{}'`,
-        `update payment_instructions set pix_key = 'x'`,
+        `update user_preferences set theme = 'x'`,
         `update ai_connections set can_write = true`,
+        `delete from workspace_members`,
       ]) {
         expect(await refused(c, sql)).not.toBe("aceito");
       }
@@ -495,7 +480,7 @@ describe.skipIf(!databaseUrl)("Conector de IA", () => {
     });
   });
 
-  it("a IA só grava o que o histórico consegue desfazer", async () => {
+  it("a IA não apaga de vez o que o sistema só esconde", async () => {
     await scenario(async (c) => {
       const {
         rows: [account],
@@ -505,28 +490,12 @@ describe.skipIf(!databaseUrl)("Conector de IA", () => {
         [workspaceId, userId]
       );
       const id = await insertExpense(c);
-      const {
-        rows: [unused],
-      } = await c.query(
-        `insert into categories (workspace_id, name, kind)
-         values ($1, 'Sem uso', 'expense') returning id`,
-        [workspaceId]
-      );
       await asAi(c);
-      for (const [sql, params] of [
-        [
-          `insert into financial_accounts (workspace_id, name, type, created_by)
-           values ($1, 'Nova', 'checking', $2)`,
-          [workspaceId, userId],
-        ],
-        [`delete from financial_accounts where id = $1`, [account.id]],
-        [`update categories set name = 'x' where id = $1`, [categoryId]],
-        [`select delete_category($1)`, [unused.id]],
-        [`select soft_delete_account($1)`, [account.id]],
-        [`select create_net_worth_snapshot($1, '2027-03-31')`, [workspaceId]],
-      ] as [string, unknown[]][]) {
-        expect(await refused(c, sql, params)).toMatch(/ai_forbidden/);
-      }
+      expect(
+        await refused(c, `delete from financial_accounts where id = $1`, [
+          account.id,
+        ])
+      ).not.toBe("aceito");
       expect(
         await refused(c, `delete from transactions where id = $1`, [id])
       ).not.toBe("aceito");

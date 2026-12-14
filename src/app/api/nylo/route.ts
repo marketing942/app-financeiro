@@ -310,6 +310,7 @@ export async function POST(request: Request) {
                         ? {
                             acao_id: outcome.actionId,
                             lancamentos_afetados: outcome.changes,
+                            cadastros_afetados: outcome.records,
                           }
                         : {}),
                     }

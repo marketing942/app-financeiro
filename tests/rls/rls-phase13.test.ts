@@ -148,10 +148,16 @@ describe.skipIf(!databaseUrl)("Manutenção via cron (Fase 13)", () => {
 
   it("usuário autenticado não executa as rotinas de manutenção", async () => {
     await withUser(owner, async (c) => {
-      await expectDenied(c, /permission denied|not_authorized/,
-        `select run_daily_maintenance()`);
-      await expectDenied(c, /permission denied|not_authorized/,
-        `select create_monthly_snapshots()`);
+      await expectDenied(
+        c,
+        /permission denied|not_authorized/,
+        `select run_daily_maintenance()`
+      );
+      await expectDenied(
+        c,
+        /permission denied|not_authorized/,
+        `select create_monthly_snapshots()`
+      );
     });
   });
 });

@@ -3,6 +3,16 @@ import { z } from "zod";
 import { INCOME_CLASS_LABELS } from "@/lib/finance/labels";
 import { todayISO } from "@/lib/finance/today";
 import {
+  amount,
+  brl,
+  check,
+  command,
+  date,
+  findAccountId,
+  type AiCommand,
+} from "@/server/ai/command";
+import { REGISTRATION_COMMANDS } from "@/server/ai/commands-cadastros";
+import {
   canDelete,
   CommandError,
   describeRow,
@@ -21,19 +31,26 @@ import {
   type AiContext,
   type TransactionRecord,
 } from "@/server/ai/context";
-import { createContribution } from "@/server/investments/actions";
+import {
+  createContribution,
+  updateContribution,
+} from "@/server/investments/actions";
 import { registerLiabilityPayment } from "@/server/liabilities/actions";
 import {
   cancelTransaction,
   createExpense,
   createIncome,
   deleteTransaction,
+  duplicateTransaction,
+  getExpenseSeriesDraft,
   deleteTransactionSeriesFromHere,
   markRealized,
   payCardInvoice,
   postponeTransaction,
   reactivateTransaction,
+  rebuildExpenseSeries,
   reopenCardInvoice,
+  revealPaymentInstruction,
   reopenTransaction,
   setNoDemand,
   updateExpense,
@@ -41,47 +58,11 @@ import {
 } from "@/server/transactions/actions";
 import { manualSection, MANUAL_TOPICS } from "@/lib/ai/manual";
 
+export type { AiCommand };
+
 // Comandos que uma IA pode executar. Os de escrita chamam as MESMAS server
 // actions das telas, então valem as mesmas validações e regras.
 
-export type AiCommand = {
-  name: string;
-  title: string;
-  description: string;
-  schema: z.ZodObject;
-  write: boolean;
-  destructive?: boolean;
-  // Em escritas, devolve também a frase que vai para o histórico.
-  run: (
-    ctx: AiContext,
-    args: unknown
-  ) => Promise<{ data: unknown; summary: string }>;
-};
-
-function command<S extends z.ZodObject>(definition: {
-  name: string;
-  title: string;
-  description: string;
-  schema: S;
-  write: boolean;
-  destructive?: boolean;
-  run: (
-    ctx: AiContext,
-    args: z.output<S>
-  ) => Promise<{ data: unknown; summary: string }>;
-}): AiCommand {
-  return {
-    ...definition,
-    run: (ctx, args) => definition.run(ctx, definition.schema.parse(args)),
-  };
-}
-
-const date = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a data no formato yyyy-MM-dd.");
-const amount = z
-  .union([z.number(), z.string()])
-  .describe('Valor em reais, ex.: "180.00"');
 const transactionId = z
   .string()
   .uuid()
@@ -112,22 +93,51 @@ const installments = z
   .optional()
   .describe("Número de parcelas; o valor informado é o TOTAL da compra");
 
+const PAYMENT_METHODS = {
+  pix: "pix",
+  boleto: "boleto",
+  transferencia: "bank_transfer",
+  debito: "debit",
+  dinheiro: "cash",
+  debito_automatico: "auto_debit",
+  outro: "other",
+} as const;
+const PIX_KEY_TYPES = {
+  cpf: "cpf",
+  cnpj: "cnpj",
+  email: "email",
+  telefone: "phone",
+  aleatoria: "random",
+} as const;
+
+const paymentData = z
+  .object({
+    forma: z
+      .enum(Object.keys(PAYMENT_METHODS) as [keyof typeof PAYMENT_METHODS])
+      .optional(),
+    favorecido: z.string().max(120).optional(),
+    tipo_de_chave_pix: z
+      .enum(Object.keys(PIX_KEY_TYPES) as [keyof typeof PIX_KEY_TYPES])
+      .optional(),
+    chave_pix: z.string().max(140).optional(),
+    banco: z.string().max(80).optional(),
+    agencia: z.string().max(15).optional(),
+    conta_bancaria: z.string().max(30).optional(),
+    linha_digitavel: z.string().max(60).optional(),
+    link: z.string().max(500).optional(),
+    observacao: z.string().max(300).optional(),
+  })
+  .optional()
+  .describe(
+    "Dados para pagar a conta, só se a pessoa informar (nunca número de cartão nem senha)"
+  );
+
 const INCOME_CLASSES = {
   ativa_fixa: "active_fixed",
   ativa_variavel: "active_variable",
   passiva_fixa: "passive_fixed",
   passiva_variavel: "passive_variable",
 } as const;
-
-// As actions devolvem { error } em português; vira erro para a IA.
-function check<T extends object>(result: T): T {
-  if ("error" in result) throw new CommandError(String(result.error));
-  return result;
-}
-
-function brl(value: string): string {
-  return `R$ ${value.replace(".", ",")}`;
-}
 
 function monthBounds(iso: string): { from: string; to: string } {
   const [year, m] = iso.split("-").map(Number);
@@ -140,11 +150,6 @@ function monthBounds(iso: string): { from: string; to: string } {
 
 async function findCard(ctx: AiContext, name: string) {
   return findByName(await listCards(ctx), name, "cartão");
-}
-
-async function findAccountId(ctx: AiContext, name?: string) {
-  if (!name) return "";
-  return findByName(await listAccounts(ctx), name, "conta").id;
 }
 
 // Lançamentos criados por esta ação (para marcar a receita como recebida).
@@ -216,7 +221,7 @@ const listarLancamentos = command({
     "Lista lançamentos (despesas, receitas, aportes, dívidas) com o id de cada um. Use para achar o que editar, excluir ou pagar. Sem datas e sem busca, mostra o mês atual; com busca, procura em todos os meses. Não some os valores você mesmo: para totais use as ferramentas de análise.",
   schema: z.object({
     tipo: z
-      .enum(["despesa", "receita", "aporte", "divida", "todos"])
+      .enum(["despesa", "receita", "aporte", "divida", "projeto", "todos"])
       .default("todos"),
     busca: z.string().max(100).optional().describe("Parte da descrição"),
     de: date.optional().describe("Vencimento a partir de"),
@@ -241,6 +246,7 @@ const listarLancamentos = command({
       receita: ["income"],
       aporte: ["investment_contribution"],
       divida: ["debt_payment"],
+      projeto: ["project_cost", "project_income"],
     };
     if (args.tipo !== "todos") query = query.in("nature", natures[args.tipo]!);
     if (args.situacao === "em_aberto")
@@ -282,6 +288,9 @@ const listarLancamentos = command({
           categoria: names.get(row.category_id as string) ?? null,
           conta: names.get(row.account_id as string) ?? null,
           cartao: names.get(row.payment_method_id as string) ?? null,
+          ...(row.payment_instruction_id
+            ? { tem_dados_de_pagamento: true }
+            : {}),
           ...(row.purchase_date ? { data_da_compra: row.purchase_date } : {}),
         })),
         ...(rows.length === args.limite
@@ -330,6 +339,7 @@ const lancarDespesa = command({
     data_do_pagamento: date.optional(),
     parcelas: installments,
     repetir: repeat,
+    dados_de_pagamento: paymentData,
   }),
   write: true,
   async run(ctx, args) {
@@ -362,6 +372,22 @@ const lancarDespesa = command({
             ? REPEAT[args.repetir]
             : "none",
         installmentCount: args.parcelas,
+        paymentInstruction: args.dados_de_pagamento && {
+          method:
+            args.dados_de_pagamento.forma &&
+            PAYMENT_METHODS[args.dados_de_pagamento.forma],
+          payee: args.dados_de_pagamento.favorecido,
+          pixKeyType:
+            args.dados_de_pagamento.tipo_de_chave_pix &&
+            PIX_KEY_TYPES[args.dados_de_pagamento.tipo_de_chave_pix],
+          pixKey: args.dados_de_pagamento.chave_pix,
+          bankName: args.dados_de_pagamento.banco,
+          branchNumber: args.dados_de_pagamento.agencia,
+          accountNumber: args.dados_de_pagamento.conta_bancaria,
+          digitableLine: args.dados_de_pagamento.linha_digitavel,
+          paymentLink: args.dados_de_pagamento.link,
+          note: args.dados_de_pagamento.observacao,
+        },
       })
     );
     return {
@@ -448,7 +474,7 @@ const editarLancamento = command({
   name: "editar_lancamento",
   title: "Editar lançamento",
   description:
-    "Altera uma despesa ou receita EM ABERTO (só o lançamento informado, não a série). Envie apenas o que muda. Se já estiver pago, reabra antes, edite e marque como pago de novo.",
+    "Altera uma despesa, receita ou aporte EM ABERTO (só o lançamento informado, não a série). Envie apenas o que muda. Se já estiver pago, reabra antes, edite e marque como pago de novo.",
   schema: z.object({
     id: transactionId,
     descricao: z.string().min(1).max(140).optional(),
@@ -465,6 +491,22 @@ const editarLancamento = command({
       throw new CommandError(
         "Este lançamento não está em aberto. Use reabrir_lancamento (ou alterar_situacao para reativar) e edite depois."
       );
+    }
+    if (row.nature === "investment_contribution") {
+      check(
+        await updateContribution({
+          transactionId: row.id,
+          amount:
+            args.valor === undefined
+              ? moneyText(row.planned_amount)
+              : parseAmount(args.valor),
+          date: args.data ?? (row.due_date as string),
+          accountId: args.conta
+            ? await findAccountId(ctx, args.conta)
+            : ((row.account_id as string | null) ?? ""),
+        })
+      );
+      return { summary: `"${row.description}" editado(a)`, data: {} };
     }
     const isIncome = row.nature === "income";
     if (!isIncome && row.nature !== "consumer_expense") {
@@ -786,11 +828,114 @@ const pagarDivida = command({
   },
 });
 
+const duplicarLancamento = command({
+  name: "duplicar_lancamento",
+  title: "Duplicar lançamento",
+  description: "Cria uma cópia em aberto de um lançamento.",
+  schema: z.object({ id: transactionId }),
+  write: true,
+  async run(ctx, args) {
+    const row = await getTransaction(ctx, args.id);
+    check(await duplicateTransaction({ transactionId: row.id }));
+    return { summary: `"${row.description}" duplicado(a)`, data: {} };
+  },
+});
+
+const refazerSerie = command({
+  name: "editar_serie_de_despesa",
+  title: "Editar despesa inteira (série)",
+  description:
+    "Altera TODAS as parcelas ou repetições de uma despesa (o sistema refaz a série). Só funciona se nenhuma foi paga. Envie o id de uma delas e apenas o que muda. Em parcelamento, o valor é o TOTAL. Confirme antes.",
+  schema: z.object({
+    id: transactionId,
+    descricao: z.string().min(1).max(140).optional(),
+    valor: amount.optional(),
+    data: date
+      .optional()
+      .describe("Primeiro vencimento (ou data da compra, no cartão)"),
+    categoria: z.string().optional(),
+    conta: z.string().optional(),
+    cartao: z.string().optional(),
+    parcelas: installments,
+    repetir: repeat,
+  }),
+  write: true,
+  destructive: true,
+  async run(ctx, args) {
+    if (args.parcelas && args.repetir) {
+      throw new CommandError("Use parcelas OU repetir, não os dois.");
+    }
+    const row = await getTransaction(ctx, args.id);
+    const current = await getExpenseSeriesDraft({ transactionId: row.id });
+    if ("error" in current) throw new CommandError(current.error);
+    const draft = current.draft;
+    check(
+      await rebuildExpenseSeries({
+        transactionId: row.id,
+        description: args.descricao ?? draft.description,
+        categoryId: args.categoria
+          ? findByName(
+              await listCategories(ctx, "expense"),
+              args.categoria,
+              "categoria de despesa"
+            ).id
+          : draft.categoryId,
+        accountId: args.conta
+          ? await findAccountId(ctx, args.conta)
+          : draft.accountId,
+        plannedAmount:
+          args.valor === undefined
+            ? draft.plannedAmount
+            : parseAmount(args.valor),
+        dueDate: args.data ?? draft.dueDate,
+        cardId: args.cartao
+          ? (await findCard(ctx, args.cartao)).id
+          : draft.cardId,
+        recurrence: args.parcelas
+          ? "installment"
+          : args.repetir
+            ? REPEAT[args.repetir]
+            : draft.recurrence,
+        installmentCount: args.parcelas ?? draft.installmentCount ?? undefined,
+      })
+    );
+    return {
+      summary: `Série "${args.descricao ?? draft.description}" refeita`,
+      data: {},
+    };
+  },
+});
+
+const dadosDePagamento = command({
+  name: "ver_dados_de_pagamento",
+  title: "Ver chave Pix e dados bancários",
+  description:
+    "Mostra os dados completos de pagamento de um lançamento (chave Pix, conta, linha digitável). Use só quando a pessoa pedir. A consulta fica registrada.",
+  schema: z.object({ id: transactionId }),
+  write: false,
+  async run(ctx, args) {
+    const row = await getTransaction(ctx, args.id);
+    if (!row.payment_instruction_id) {
+      throw new CommandError("Este lançamento não tem dados de pagamento.");
+    }
+    const result = await revealPaymentInstruction(
+      row.payment_instruction_id as string
+    );
+    if ("error" in result) throw new CommandError(result.error);
+    return {
+      summary: `Dados de pagamento de "${row.description}"`,
+      data: { lancamento: row.description, dados_de_pagamento: result.data },
+    };
+  },
+});
+
 // ── Histórico e desfazer ─────────────────────────────────────────────────
 
 export const UNDO_ERRORS: Record<string, string> = {
   changed_since:
-    "Não dá para desfazer: algum lançamento foi alterado depois. Ajuste manualmente.",
+    "Não dá para desfazer: algo foi alterado ou usado depois. Ajuste manualmente.",
+  invitation_accepted:
+    "O convite já foi aceito. Para tirar o acesso, remova o membro.",
   already_undone: "Essa ação já foi desfeita.",
   action_not_found: "Ação não encontrada.",
   not_authorized: "Este usuário não tem permissão para excluir lançamentos.",
@@ -879,6 +1024,10 @@ export const AI_COMMANDS: AiCommand[] = [
   reabrirFatura,
   registrarAporte,
   pagarDivida,
+  duplicarLancamento,
+  refazerSerie,
+  dadosDePagamento,
+  ...REGISTRATION_COMMANDS,
   desfazer,
   historico,
   consultarManual,

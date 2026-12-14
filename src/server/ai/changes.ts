@@ -44,3 +44,73 @@ export function changedRows(journal: JournalRow[]): ChangedRow[] {
     String(a.vencimento).localeCompare(String(b.vencimento))
   );
 }
+
+export type ChangedRecord = {
+  tipo: string;
+  nome: string;
+  alteracao: "criado" | "alterado" | "arquivado" | "excluído" | "cancelado";
+};
+
+// Cadastros que aparecem no histórico, e o campo que dá nome a cada um. Dos
+// dados de pagamento aparece só o favorecido, nunca chaves ou contas.
+const RECORDS: Record<string, [string, string]> = {
+  financial_accounts: ["conta", "name"],
+  payment_methods: ["cartão", "label"],
+  categories: ["categoria", "name"],
+  subcategories: ["subcategoria", "name"],
+  investments: ["investimento", "name"],
+  investment_yields: ["rendimento", "competence_month"],
+  liabilities: ["dívida", "name"],
+  assets: ["bem", "name"],
+  asset_valuations: ["avaliação de bem", "event_date"],
+  net_worth_snapshots: ["foto do patrimônio", "snapshot_date"],
+  goals: ["meta", "name"],
+  business_projects: ["projeto", "name"],
+  project_stages: ["etapa de projeto", "name"],
+  payment_instructions: ["dados de pagamento", "payee"],
+  profiles: ["perfil", "full_name"],
+  workspaces: ["espaço", "name"],
+  workspace_settings: ["configurações da reserva", ""],
+  workspace_members: ["acesso de membro", ""],
+  workspace_invitations: ["convite", "email"],
+};
+
+type State = Record<string, unknown>;
+
+export function changedRecords(
+  journal: (JournalRow & { table_name: string })[]
+): ChangedRecord[] {
+  const rows = new Map<
+    string,
+    { table: string; op: string; first: State | null; last: State | null }
+  >();
+  for (const change of journal) {
+    if (!RECORDS[change.table_name]) continue;
+    const id = `${change.table_name}:${change.row_id}`;
+    const known = rows.get(id);
+    rows.set(id, {
+      table: change.table_name,
+      op: known?.op === "insert" ? "insert" : change.op,
+      first: known ? known.first : (change.before as State | null),
+      last: (change.after ?? known?.last ?? change.before) as State | null,
+    });
+  }
+
+  return [...rows.values()].map(({ table, op, first, last }) => {
+    const [tipo, field] = RECORDS[table]!;
+    return {
+      tipo,
+      nome: String(last?.[field] ?? ""),
+      alteracao:
+        op === "delete" || (last?.deleted_at && !first?.deleted_at)
+          ? "excluído"
+          : op === "insert"
+            ? "criado"
+            : last?.archived_at && !first?.archived_at
+              ? "arquivado"
+              : table === "workspace_invitations" && last?.status === "revoked"
+                ? "cancelado"
+                : "alterado",
+    };
+  });
+}

@@ -135,6 +135,7 @@ export function buildMcpServer(session: ConnectorSession): McpServer {
           feito: outcome.summary,
           acao_id: outcome.actionId,
           lancamentos_afetados: outcome.changes,
+          cadastros_afetados: outcome.records,
           ...(outcome.data as object),
         });
       }
