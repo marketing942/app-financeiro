@@ -62,6 +62,7 @@ Todas com schema Zod → JSON Schema, executadas **no servidor**:
 | `consultar_metas`             | `goal_progress`                                  |
 | `consultar_projetos`          | `project_financials`                             |
 | `listar_vencimentos`          | `upcoming_payments`                              |
+| `evolucao_mensal`             | `monthly_series`                                 |
 | `gerar_dados_de_grafico`      | agrega das views (Structured Output p/ Recharts) |
 | `gerar_relatorio`             | mesmas views dos relatórios                      |
 | `simular_meta`                | motor de metas com parâmetros hipotéticos        |

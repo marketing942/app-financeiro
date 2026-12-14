@@ -133,6 +133,38 @@ describe("apoio aos comandos", () => {
     expect(findByName(cards, "itau black", "cartão").id).toBe("2");
     expect(() => findByName(cards, "itau", "cartão")).toThrow(/mais de um/);
     expect(() => findByName(cards, "Inter", "cartão")).toThrow(/Não existe/);
+    expect(findByName(cards, "black", "cartão").id).toBe("2");
+  });
+
+  it("não acerta outro cadastro por um pedaço de palavra", () => {
+    const people = [
+      { id: "1", nome: "Mariana" },
+      { id: "2", nome: "Ana" },
+    ];
+    expect(() => findByName([people[0]!], "Ana", "membro")).toThrow(
+      /Não existe/
+    );
+    expect(() => findByName([people[1]!], "Mariana", "membro")).toThrow(
+      /Não existe/
+    );
+    expect(() =>
+      findByName([{ id: "1", nome: "Nubank" }], "Nubank PJ", "conta")
+    ).toThrow(/Não existe/);
+    // Para excluir ou mexer em acesso, só o nome inteiro.
+    expect(() =>
+      findByName([{ id: "1", nome: "Ana Lima" }], "Ana", "membro", {
+        exact: true,
+      })
+    ).toThrow(/nome exato/);
+    // Dois com o mesmo nome: pergunta qual, pelo id.
+    const twice = [
+      { id: "1", nome: "Outros", detalhe: "despesa" },
+      { id: "2", nome: "Outros", detalhe: "receita" },
+    ];
+    expect(() => findByName(twice, "outros", "categoria")).toThrow(
+      /1 \(despesa\), 2 \(receita\)/
+    );
+    expect(findByName(twice, "2", "categoria").id).toBe("2");
   });
 
   it("os nomes das ferramentas não colidem e o manual cobre os tópicos", () => {

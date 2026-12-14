@@ -47,6 +47,8 @@ const assetSchema = z.object({
   note: z.string().trim().max(500).optional().or(z.literal("")),
 });
 
+const assetUpdateSchema = assetSchema.extend({ assetId: z.string().uuid() });
+
 const valuationSchema = z.object({
   assetId: z.string().uuid(),
   eventType: z.enum([
@@ -251,5 +253,102 @@ export async function takeSnapshot(): Promise<ActionResult> {
   });
 
   revalidatePath("/patrimonio");
+  return { success: true };
+}
+
+// Corrige o cadastro de um bem. Se o valor atual ainda é o da compra (nunca
+// foi reavaliado), a correção do valor de compra acompanha, com registro.
+export async function updateAsset(input: unknown): Promise<ActionResult> {
+  const parsed = assetUpdateSchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+  const ctx = await requireContext();
+  if (
+    !ctx ||
+    !resolvePermission(
+      ctx.workspace.role,
+      ctx.workspace.permissions,
+      "edit_assets"
+    )
+  ) {
+    return { error: "Você não tem permissão para gerenciar o patrimônio." };
+  }
+
+  const d = parsed.data;
+  const { count: valuations, error: countError } = await ctx.supabase
+    .from("asset_valuations")
+    .select("id", { count: "exact", head: true })
+    .eq("asset_id", d.assetId)
+    .eq("workspace_id", ctx.workspace.id)
+    .neq("event_type", "acquisition");
+  if (countError) return { error: GENERIC_ERROR };
+
+  const { data, error } = await ctx.supabase
+    .from("assets")
+    .update({
+      name: d.name,
+      type: d.type,
+      purchase_value: d.purchaseValue,
+      purchase_date: d.purchaseDate || null,
+      ownership_percent: d.ownershipPercent,
+      liability_id: d.liabilityId || null,
+      note: d.note || null,
+      updated_by: ctx.user.id,
+    })
+    .eq("id", d.assetId)
+    .eq("workspace_id", ctx.workspace.id)
+    .select("current_value, status")
+    .maybeSingle();
+  if (error || !data) return { error: GENERIC_ERROR };
+
+  if (
+    !valuations &&
+    data.status === "active" &&
+    Number(data.current_value) !== Number(d.purchaseValue)
+  ) {
+    const { error: valuationError } = await ctx.supabase
+      .from("asset_valuations")
+      .insert({
+        workspace_id: ctx.workspace.id,
+        asset_id: d.assetId,
+        event_type: "adjustment",
+        value: d.purchaseValue,
+        event_date: todayISO(),
+        source: "Correção do cadastro",
+        created_by: ctx.user.id,
+      });
+    if (valuationError) return { error: GENERIC_ERROR };
+  }
+
+  await ctx.supabase.from("audit_logs").insert({
+    workspace_id: ctx.workspace.id,
+    user_id: ctx.user.id,
+    action: "asset.updated",
+    entity_type: "asset",
+    entity_id: d.assetId,
+    summary: `Bem "${d.name}" editado`,
+  });
+
+  revalidatePath("/patrimonio");
+  return { success: true };
+}
+
+export async function deleteAsset(input: unknown): Promise<ActionResult> {
+  const parsed = z.object({ assetId: z.string().uuid() }).safeParse(input);
+  if (!parsed.success) return { error: GENERIC_ERROR };
+  const ctx = await requireContext();
+  if (!ctx) return { error: GENERIC_ERROR };
+
+  const { data, error } = await ctx.supabase.rpc("soft_delete_asset", {
+    p_asset: parsed.data.assetId,
+  });
+  if (error?.message.includes("not_authorized")) {
+    return { error: "Você não tem permissão para gerenciar o patrimônio." };
+  }
+  if (error || !data) return { error: GENERIC_ERROR };
+
+  revalidatePath("/patrimonio");
+  revalidatePath("/");
   return { success: true };
 }

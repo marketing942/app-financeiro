@@ -343,3 +343,33 @@ verdade (roteiro em `AI_CONNECTOR.md` §8).
   que não foi pago; pagamentos feitos ficam.
 - Pendências reais: a causa da queda foi deduzida do código do Supabase Auth,
   sem acesso aos registros de login; bens seguem sem exclusão.
+
+## Cobertura completa para a IA (2026-12-14)
+
+Revisão tela por tela do que a pessoa vê e faz, contra o que a IA alcança.
+
+- Ações que o site não tinha e a IA passa a ter: editar e excluir bem, editar
+  projeto, etapas e categorias de custo, reativar meta, limite mensal de
+  categoria, transferência entre contas e edição de dívida paga, custo de
+  projeto, financiamento e transferência em aberto.
+- Campos e consultas que faltavam: observação e dados de pagamento, renda
+  bruta e descontos, saldo das contas, faturas, CSV dos relatórios, painel,
+  evolução mensal, totais de dívidas, busca de lançamentos com os filtros das
+  telas e paginação sem corte.
+- Correções: a tela de Membros vinha sem os membros; alterar a descrição de um
+  aporte pela IA era ignorado sem aviso.
+- Revisão independente do código, corrigida com testes: refazer série podia
+  transformar receita ou parcela de dívida em despesa; reabrir parcela
+  encerrada na quitação apagava o pagamento; o nome parcial podia acertar
+  outro cadastro ("Ana" em "Mariana"); mudar um dado de pagamento apagava os
+  outros; campos ignorados sem aviso; pagamento aceito em dívida quitada;
+  assistente sem permissão de ver dados de pagamento não conseguia gravá-los
+  (também na tela); IA de somente consulta não via convites; editar
+  investimento na tela apagava a descrição.
+- Migração 0030 (aplicar no Supabase antes do deploy). Não desconecta IAs.
+
+Pendências reais:
+
+- Nenhum comando foi executado contra um Supabase real com login: os testes do
+  banco conferem as regras e o desfazer, e os unitários usam um Supabase falso.
+- As operações novas sem tela só podem ser feitas pela IA.

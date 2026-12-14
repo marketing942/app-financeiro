@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
 import { resolvePermission } from "@/lib/permissions";
@@ -8,15 +9,22 @@ import {
   categoryIdSchema,
   categorySchema,
   categoryUpdateSchema,
+  moneySchema,
   reorderCategorySchema,
 } from "@/lib/validation/finance";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
+import { todayISO } from "@/lib/finance/today";
+
+const limitSchema = z.object({
+  categoryId: z.string().uuid(),
+  monthlyLimit: moneySchema.optional().or(z.literal("")),
+});
 
 const GENERIC_ERROR = "Não foi possível concluir a operação. Tente novamente.";
 const NO_PERMISSION =
   "Você não tem permissão para editar categorias neste espaço.";
 
-type ActionResult = { error: string } | { success: true };
+type ActionResult = { error: string } | { success: true; atEdge?: true };
 
 // Editar categorias exige owner ou a permissão granular edit_categories
 // (o RLS revalida no banco; aqui produzimos o erro amigável).
@@ -234,18 +242,104 @@ export async function reorderCategory(input: unknown): Promise<ActionResult> {
           .order("sort_order", { ascending: true })
           .maybeSingle();
 
-  if (!neighbor) return { success: true }; // já está na ponta
+  if (!neighbor) return { success: true, atEdge: true }; // já está na ponta
 
   // Troca as posições (duas linhas; sem exigir transação).
-  await ctx.supabase
+  const first = await ctx.supabase
     .from("categories")
     .update({ sort_order: neighbor.sort_order })
     .eq("id", current.id);
-  await ctx.supabase
+  const second = await ctx.supabase
     .from("categories")
     .update({ sort_order: current.sort_order })
     .eq("id", neighbor.id);
+  if (first.error || second.error) return { error: GENERIC_ERROR };
 
   revalidatePath("/configuracoes/categorias");
+  return { success: true };
+}
+
+// Limite mensal de gasto da categoria; vazio remove. Alimenta os alertas.
+export async function setCategoryLimit(input: unknown): Promise<ActionResult> {
+  const parsed = limitSchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { active } = await getActiveWorkspace();
+  if (!user || !active || active.role !== "owner") {
+    return { error: "Apenas o proprietário define limites de categoria." };
+  }
+
+  const { categoryId, monthlyLimit } = parsed.data;
+  if (monthlyLimit && Number(monthlyLimit) <= 0) {
+    return { error: "O limite precisa ser maior que zero." };
+  }
+  const { data: category } = await supabase
+    .from("categories")
+    .select("name")
+    .eq("id", categoryId)
+    .eq("workspace_id", active.id)
+    .eq("kind", "expense")
+    .maybeSingle();
+  if (!category) return { error: "Limite só vale para categoria de despesa." };
+
+  const { data: current, error: readError } = await supabase
+    .from("category_limits")
+    .select("id")
+    .eq("workspace_id", active.id)
+    .eq("category_id", categoryId)
+    .is("subcategory_id", null)
+    .order("valid_from", { ascending: false });
+  if (readError) return { error: GENERIC_ERROR };
+
+  // Edita o registro que já existe (assim o desfazer o restaura) e apaga os
+  // demais; sem valor, apaga todos.
+  const [keep, ...others] = monthlyLimit ? (current ?? []) : [];
+  const remove = monthlyLimit ? others : (current ?? []);
+  if (remove.length > 0) {
+    const { error } = await supabase
+      .from("category_limits")
+      .delete()
+      .in(
+        "id",
+        remove.map((row) => row.id)
+      );
+    if (error) return { error: GENERIC_ERROR };
+  }
+  if (monthlyLimit) {
+    const values = { monthly_limit: monthlyLimit, active: true };
+    const { error } = keep
+      ? await supabase
+          .from("category_limits")
+          .update({ ...values, valid_until: null })
+          .eq("id", keep.id)
+      : await supabase.from("category_limits").insert({
+          ...values,
+          workspace_id: active.id,
+          category_id: categoryId,
+          // Vale a partir do início do mês corrente.
+          valid_from: `${todayISO().slice(0, 7)}-01`,
+          created_by: user.id,
+        });
+    if (error) return { error: GENERIC_ERROR };
+  }
+
+  await supabase.from("audit_logs").insert({
+    workspace_id: active.id,
+    user_id: user.id,
+    action: "category.limit_changed",
+    entity_type: "category",
+    entity_id: categoryId,
+    summary: monthlyLimit
+      ? `Limite mensal de "${category.name}": ${monthlyLimit}`
+      : `Limite de "${category.name}" removido`,
+  });
+
+  revalidatePath("/configuracoes/categorias");
+  revalidatePath("/");
   return { success: true };
 }

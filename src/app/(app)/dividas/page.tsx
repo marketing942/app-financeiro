@@ -6,7 +6,8 @@ import { listLiabilities } from "@/server/liabilities/queries";
 import { getAccounts } from "@/server/accounts/queries";
 import { listDebtPayments } from "@/server/transactions/queries";
 import { resolvePermission } from "@/lib/permissions";
-import { decimalToCents, formatCentsBRL } from "@/lib/finance/money";
+import { formatCentsBRL } from "@/lib/finance/money";
+import { debtTotals } from "@/lib/finance/debt-totals";
 import {
   Card,
   CardContent,
@@ -45,14 +46,8 @@ export default async function DividasPage() {
     ["settled", "canceled"].includes(l.status)
   );
 
-  const totalBalance = open.reduce(
-    (acc, l) => acc + decimalToCents(l.currentBalance),
-    0n
-  );
-  const totalPaid = liabilities.reduce(
-    (acc, l) => acc + decimalToCents(l.paidAmount),
-    0n
-  );
+  const { balanceCents: totalBalance, paidCents: totalPaid } =
+    debtTotals(liabilities);
 
   return (
     <div className="flex flex-col gap-6">

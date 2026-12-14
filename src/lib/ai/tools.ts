@@ -14,6 +14,7 @@ import {
   type ReportPayload,
 } from "@/lib/ai/schemas";
 import { getMarketDataProvider } from "@/lib/ai/market";
+import { debtTotals } from "@/lib/finance/debt-totals";
 
 // Contrato de toda ferramenta (AI_NYLO §3): workspace vem da SESSÃO
 // (nunca do modelo), execução com o cliente Supabase do USUÁRIO (RLS
@@ -79,11 +80,16 @@ export const NYLO_TOOLS: ToolDefinition[] = [
   {
     name: "obter_resumo_financeiro",
     description:
-      "Resumo do período: totais por natureza (previsto e realizado) e demonstrativo de receitas (bruto, descontos, líquido).",
+      "Resumo do período: os números do painel (receitas, saídas, saldo previsto e realizado, saldo operacional e caixa livre, que é o quanto sobrou), totais por natureza e demonstrativo de receitas (bruto, descontos, líquido). Para saldo ou sobra, use o bloco painel.",
     schema: periodArgs,
     async execute(ctx, raw) {
       const p = period(ctx, periodArgs.parse(raw));
-      const [cashflow, incomes] = await Promise.all([
+      const [dashboard, cashflow, incomes] = await Promise.all([
+        rpc(ctx, "dashboard_summary", {
+          p_workspace: ctx.workspaceId,
+          p_from: p.from,
+          p_to: p.to,
+        }),
         rpc(ctx, "monthly_cashflow", {
           p_workspace: ctx.workspaceId,
           p_from: p.from,
@@ -96,8 +102,31 @@ export const NYLO_TOOLS: ToolDefinition[] = [
         }),
       ]);
       return {
-        data: { periodo: p, por_natureza: cashflow, receitas: incomes },
+        data: {
+          periodo: p,
+          painel: (dashboard as unknown[] | null)?.[0] ?? null,
+          por_natureza: cashflow,
+          receitas: incomes,
+        },
         summary: `Resumo financeiro de ${p.from} a ${p.to}`,
+      };
+    },
+  },
+  {
+    name: "evolucao_mensal",
+    description:
+      "Mês a mês (valores realizados): receita líquida, despesas, financiamentos, aportes, pagamentos de dívidas e caixa livre, como na aba de análise.",
+    schema: periodArgs,
+    async execute(ctx, raw) {
+      const p = period(ctx, periodArgs.parse(raw));
+      const rows = await rpc(ctx, "monthly_series", {
+        p_workspace: ctx.workspaceId,
+        p_from: p.from,
+        p_to: p.to,
+      });
+      return {
+        data: { periodo: p, meses: rows },
+        summary: `Evolução mensal de ${p.from} a ${p.to}`,
       };
     },
   },
@@ -195,10 +224,11 @@ export const NYLO_TOOLS: ToolDefinition[] = [
   {
     name: "consultar_investimentos",
     description:
-      "Investimentos por grupo com saldos e metas, incluindo a reserva de emergência.",
-    schema: z.object({}),
-    async execute(ctx) {
-      const [{ data: investments }, reserve] = await Promise.all([
+      "Investimentos por grupo com saldos e metas, reserva de emergência e o rendimento lançado no período.",
+    schema: periodArgs,
+    async execute(ctx, raw) {
+      const p = period(ctx, periodArgs.parse(raw));
+      const [{ data: investments }, reserve, yieldTotal] = await Promise.all([
         ctx.supabase
           .from("investments")
           .select(
@@ -210,16 +240,27 @@ export const NYLO_TOOLS: ToolDefinition[] = [
         rpc(ctx, "emergency_reserve_summary", {
           p_workspace: ctx.workspaceId,
         }),
+        rpc(ctx, "investment_yield_total", {
+          p_workspace: ctx.workspaceId,
+          p_from: p.from,
+          p_to: p.to,
+        }),
       ]);
       return {
-        data: { investimentos: investments ?? [], reserva: reserve },
+        data: {
+          investimentos: investments ?? [],
+          reserva: reserve,
+          periodo: p,
+          rendimento_no_periodo: yieldTotal,
+        },
         summary: "Investimentos e reserva consultados",
       };
     },
   },
   {
     name: "consultar_dividas",
-    description: "Dívidas em aberto com saldo, progresso e vencimentos.",
+    description:
+      "Dívidas em aberto com saldo, progresso e vencimentos, e os totais da tela (saldo devedor e já pago).",
     schema: z.object({}),
     async execute(ctx) {
       const { data } = await ctx.supabase
@@ -228,10 +269,23 @@ export const NYLO_TOOLS: ToolDefinition[] = [
           "name, purpose_classification, original_amount, current_balance, paid_amount, installments_remaining, next_due_date, status"
         )
         .eq("workspace_id", ctx.workspaceId)
-        .not("status", "in", "(settled,canceled)")
-        .limit(100);
+        .limit(1000);
+      const all = data ?? [];
+      const totals = debtTotals(
+        all.map((debt) => ({
+          status: String(debt.status),
+          currentBalance: String(debt.current_balance),
+          paidAmount: String(debt.paid_amount),
+        }))
+      );
       return {
-        data: { dividas: data ?? [] },
+        data: {
+          saldo_devedor_total: (Number(totals.balanceCents) / 100).toFixed(2),
+          total_ja_pago: (Number(totals.paidCents) / 100).toFixed(2),
+          dividas: all.filter(
+            (debt) => !["settled", "canceled"].includes(String(debt.status))
+          ),
+        },
         summary: "Dívidas em aberto consultadas",
       };
     },
@@ -246,10 +300,12 @@ export const NYLO_TOOLS: ToolDefinition[] = [
         rpc(ctx, "net_worth_current", { p_workspace: ctx.workspaceId }),
         ctx.supabase
           .from("net_worth_snapshots")
-          .select("snapshot_date, gross_worth, total_liabilities, net_worth")
+          .select(
+            "snapshot_date, gross_worth, total_liabilities, net_worth, investments_total"
+          )
           .eq("workspace_id", ctx.workspaceId)
           .order("snapshot_date", { ascending: false })
-          .limit(12),
+          .limit(24),
       ]);
       return {
         data: { atual: current, evolucao: snapshots ?? [] },
@@ -412,7 +468,6 @@ export const NYLO_TOOLS: ToolDefinition[] = [
       nome_da_divida: z.string().min(1).max(100),
       extra_mensal: z.number().min(0).default(0),
     }),
-    requires: "use_nylo_advanced",
     async execute(ctx, raw) {
       const args = z
         .object({

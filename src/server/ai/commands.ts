@@ -13,18 +13,27 @@ import {
 } from "@/server/ai/command";
 import { REGISTRATION_COMMANDS } from "@/server/ai/commands-cadastros";
 import {
+  listingCommand,
+  month,
+  REPORT_COMMANDS,
+} from "@/server/ai/commands-listagem";
+import {
   canDelete,
   CommandError,
+  DEDUCTIONS,
   describeRow,
   findByName,
   getTransaction,
+  INCOME_CLASSES,
   listAccounts,
   listCards,
   listCategories,
   listDebts,
   listInvestments,
   moneyText,
+  namesOf,
   NATURE_LABELS,
+  normalizeName,
   OPEN_STATUSES,
   parseAmount,
   TRANSACTION_COLUMNS,
@@ -40,6 +49,7 @@ import {
   cancelTransaction,
   createExpense,
   createIncome,
+  createTransfer,
   deleteTransaction,
   duplicateTransaction,
   getExpenseSeriesDraft,
@@ -53,6 +63,7 @@ import {
   revealPaymentInstruction,
   reopenTransaction,
   setNoDemand,
+  updateEntry,
   updateExpense,
   updateIncome,
 } from "@/server/transactions/actions";
@@ -67,11 +78,6 @@ const transactionId = z
   .string()
   .uuid()
   .describe("id do lançamento (obtido em listar_lancamentos)");
-const month = z
-  .string()
-  .regex(/^\d{4}-\d{2}$/, "Use o mês no formato yyyy-MM.")
-  .describe("Mês da fatura (yyyy-MM), o mês do VENCIMENTO");
-
 const REPEAT = {
   semanal: "weekly",
   mensal: "monthly",
@@ -132,24 +138,84 @@ const paymentData = z
     "Dados para pagar a conta, só se a pessoa informar (nunca número de cartão nem senha)"
   );
 
-const INCOME_CLASSES = {
-  ativa_fixa: "active_fixed",
-  ativa_variavel: "active_variable",
-  passiva_fixa: "passive_fixed",
-  passiva_variavel: "passive_variable",
-} as const;
+const incomeType = z.enum(
+  Object.keys(INCOME_CLASSES) as [keyof typeof INCOME_CLASSES]
+);
 
-function monthBounds(iso: string): { from: string; to: string } {
-  const [year, m] = iso.split("-").map(Number);
-  const last = new Date(Date.UTC(year!, m!, 0)).getUTCDate();
+// Bruto e descontos de uma receita; o sistema calcula o líquido.
+const incomeValues = {
+  valor_bruto: amount
+    .optional()
+    .describe("Só receita: valor antes dos descontos"),
+  imposto: amount.optional(),
+  previdencia: amount.optional(),
+  taxas: amount.optional(),
+  comissoes: amount.optional(),
+  outros_descontos: amount.optional(),
+};
+const BREAKDOWN_KEYS = Object.keys(
+  incomeValues
+) as (keyof typeof incomeValues)[];
+
+type IncomeValues = Partial<Record<keyof typeof incomeValues, string | number>>;
+
+const hasBreakdown = (args: IncomeValues) =>
+  BREAKDOWN_KEYS.some((key) => args[key] !== undefined);
+
+// Bruto + descontos no formato das actions: o que foi informado ou o atual.
+function breakdown(
+  args: IncomeValues,
+  suffix: "Planned" | "Actual",
+  current?: TransactionRecord
+) {
+  const gross =
+    args.valor_bruto !== undefined
+      ? parseAmount(args.valor_bruto)
+      : moneyText(current?.gross_amount_planned);
+  if (!gross) {
+    throw new CommandError("Informe valor_bruto junto com os descontos.");
+  }
+  const fields = Object.entries(DEDUCTIONS).map(([name, column]) => {
+    const informed = args[name as keyof typeof DEDUCTIONS];
+    return [
+      `${column.replace(/_(\w)/g, (_, c: string) => c.toUpperCase())}${suffix}`,
+      informed !== undefined
+        ? parseAmount(informed)
+        : (moneyText(current?.[`${column}_amount_planned`]) ?? "0.00"),
+    ];
+  });
   return {
-    from: `${iso.slice(0, 7)}-01`,
-    to: `${iso.slice(0, 7)}-${String(last).padStart(2, "0")}`,
+    [`gross${suffix}`]: gross,
+    ...Object.fromEntries(fields),
   };
 }
 
-async function findCard(ctx: AiContext, name: string) {
-  return findByName(await listCards(ctx), name, "cartão");
+function paymentInstruction(data: z.output<typeof paymentData>) {
+  return (
+    data && {
+      method: data.forma && PAYMENT_METHODS[data.forma],
+      payee: data.favorecido,
+      pixKeyType:
+        data.tipo_de_chave_pix && PIX_KEY_TYPES[data.tipo_de_chave_pix],
+      pixKey: data.chave_pix,
+      bankName: data.banco,
+      branchNumber: data.agencia,
+      accountNumber: data.conta_bancaria,
+      digitableLine: data.linha_digitavel,
+      paymentLink: data.link,
+      note: data.observacao,
+    }
+  );
+}
+
+const note = z.string().max(500).optional().describe("Observação");
+
+async function findCard(
+  ctx: AiContext,
+  name: string,
+  options?: { includeArchived?: boolean }
+) {
+  return findByName(await listCards(ctx, options), name, "cartão");
 }
 
 // Lançamentos criados por esta ação (para marcar a receita como recebida).
@@ -178,19 +244,27 @@ const obterContexto = command({
   name: "obter_contexto",
   title: "Ver cadastros do usuário",
   description:
-    "Chame PRIMEIRO, antes de lançar ou editar: data de hoje, permissões e os cadastros do usuário (categorias, contas, cartões, investimentos e dívidas).",
+    "Chame PRIMEIRO, antes de lançar ou editar: data de hoje, permissões e os cadastros do usuário (categorias, contas, cartões, investimentos, dívidas e projetos).",
   schema: z.object({}),
   write: false,
   async run(ctx) {
-    const [despesa, receita, contas, cartoes, investimentos, dividas] =
-      await Promise.all([
-        listCategories(ctx, "expense"),
-        listCategories(ctx, "income"),
-        listAccounts(ctx),
-        listCards(ctx),
-        listInvestments(ctx),
-        listDebts(ctx),
-      ]);
+    const [
+      despesa,
+      receita,
+      contas,
+      cartoes,
+      investimentos,
+      dividas,
+      projetos,
+    ] = await Promise.all([
+      listCategories(ctx, "expense"),
+      listCategories(ctx, "income"),
+      listAccounts(ctx),
+      listCards(ctx),
+      listInvestments(ctx),
+      listDebts(ctx),
+      namesOf(ctx, "business_projects"),
+    ]);
     return {
       summary: "Cadastros consultados",
       data: {
@@ -209,93 +283,7 @@ const obterContexto = command({
         })),
         investimentos,
         dividas,
-      },
-    };
-  },
-});
-
-const listarLancamentos = command({
-  name: "listar_lancamentos",
-  title: "Buscar lançamentos",
-  description:
-    "Lista lançamentos (despesas, receitas, aportes, dívidas) com o id de cada um. Use para achar o que editar, excluir ou pagar. Sem datas e sem busca, mostra o mês atual; com busca, procura em todos os meses. Não some os valores você mesmo: para totais use as ferramentas de análise.",
-  schema: z.object({
-    tipo: z
-      .enum(["despesa", "receita", "aporte", "divida", "projeto", "todos"])
-      .default("todos"),
-    busca: z.string().max(100).optional().describe("Parte da descrição"),
-    de: date.optional().describe("Vencimento a partir de"),
-    ate: date.optional().describe("Vencimento até"),
-    situacao: z.enum(["em_aberto", "pago", "todos"]).default("todos"),
-    cartao: z.string().optional().describe("Nome do cartão"),
-    limite: z.number().int().min(1).max(100).default(50),
-  }),
-  write: false,
-  async run(ctx, args) {
-    let from = args.de;
-    let to = args.ate;
-    if (!from && !to && !args.busca) ({ from, to } = monthBounds(todayISO()));
-
-    let query = ctx.supabase
-      .from("transactions")
-      .select(TRANSACTION_COLUMNS)
-      .eq("workspace_id", ctx.workspace.id)
-      .is("deleted_at", null);
-    const natures: Record<string, string[]> = {
-      despesa: ["consumer_expense", "consumer_financing"],
-      receita: ["income"],
-      aporte: ["investment_contribution"],
-      divida: ["debt_payment"],
-      projeto: ["project_cost", "project_income"],
-    };
-    if (args.tipo !== "todos") query = query.in("nature", natures[args.tipo]!);
-    if (args.situacao === "em_aberto")
-      query = query.in("status", OPEN_STATUSES);
-    if (args.situacao === "pago") query = query.eq("status", "realized");
-    if (args.busca) {
-      const term = args.busca.replace(/[\\%_]/g, "\\$&");
-      query = query.ilike("description", `%${term}%`);
-    }
-    if (args.cartao) {
-      const card = await findCard(ctx, args.cartao);
-      query = query.eq("payment_method_id", card.id);
-    }
-    if (from) query = query.gte("due_date", from);
-    if (to) query = query.lte("due_date", to);
-
-    const { data, error } = await query
-      .order("due_date", { ascending: !args.busca })
-      .limit(args.limite);
-    if (error) throw new CommandError("Não foi possível listar.");
-
-    const [despesa, receita, contas, cartoes] = await Promise.all([
-      listCategories(ctx, "expense"),
-      listCategories(ctx, "income"),
-      listAccounts(ctx),
-      listCards(ctx),
-    ]);
-    const names = new Map(
-      [...despesa, ...receita, ...contas, ...cartoes].map((i) => [i.id, i.nome])
-    );
-    const rows = (data ?? []) as TransactionRecord[];
-
-    return {
-      summary: `${rows.length} lançamento(s) encontrados`,
-      data: {
-        periodo: from || to ? { de: from ?? null, ate: to ?? null } : "todos",
-        lancamentos: rows.map((row) => ({
-          ...describeRow(row),
-          categoria: names.get(row.category_id as string) ?? null,
-          conta: names.get(row.account_id as string) ?? null,
-          cartao: names.get(row.payment_method_id as string) ?? null,
-          ...(row.payment_instruction_id
-            ? { tem_dados_de_pagamento: true }
-            : {}),
-          ...(row.purchase_date ? { data_da_compra: row.purchase_date } : {}),
-        })),
-        ...(rows.length === args.limite
-          ? { aviso: "Há mais resultados: refine a busca ou o período." }
-          : {}),
+        projetos,
       },
     };
   },
@@ -340,6 +328,7 @@ const lancarDespesa = command({
     parcelas: installments,
     repetir: repeat,
     dados_de_pagamento: paymentData,
+    observacao: note,
   }),
   write: true,
   async run(ctx, args) {
@@ -372,22 +361,8 @@ const lancarDespesa = command({
             ? REPEAT[args.repetir]
             : "none",
         installmentCount: args.parcelas,
-        paymentInstruction: args.dados_de_pagamento && {
-          method:
-            args.dados_de_pagamento.forma &&
-            PAYMENT_METHODS[args.dados_de_pagamento.forma],
-          payee: args.dados_de_pagamento.favorecido,
-          pixKeyType:
-            args.dados_de_pagamento.tipo_de_chave_pix &&
-            PIX_KEY_TYPES[args.dados_de_pagamento.tipo_de_chave_pix],
-          pixKey: args.dados_de_pagamento.chave_pix,
-          bankName: args.dados_de_pagamento.banco,
-          branchNumber: args.dados_de_pagamento.agencia,
-          accountNumber: args.dados_de_pagamento.conta_bancaria,
-          digitableLine: args.dados_de_pagamento.linha_digitavel,
-          paymentLink: args.dados_de_pagamento.link,
-          note: args.dados_de_pagamento.observacao,
-        },
+        note: args.observacao,
+        paymentInstruction: paymentInstruction(args.dados_de_pagamento),
       })
     );
     return {
@@ -402,26 +377,34 @@ const lancarDespesa = command({
 const lancarReceita = command({
   name: "lancar_receita",
   title: "Lançar receita",
-  description: `Cria uma receita. Tipos de renda: ${Object.values(INCOME_CLASS_LABELS).join(", ")} (salário é ativa fixa; comissão/freela é ativa variável; aluguel recebido é passiva fixa; dividendos são passiva variável). Se a pessoa disse que já recebeu, use ja_recebida=true.`,
+  description: `Cria uma receita. Informe valor (o LÍQUIDO que entra) OU valor_bruto com os descontos, para o sistema calcular o líquido. Tipos de renda: ${Object.values(INCOME_CLASS_LABELS).join(", ")} (salário é ativa fixa; comissão/freela é ativa variável; aluguel recebido é passiva fixa; dividendos são passiva variável). Se a pessoa disse que já recebeu, use ja_recebida=true.`,
   schema: z.object({
     descricao: z.string().min(1).max(140),
-    valor: amount.describe("Valor LÍQUIDO que entra"),
-    tipo_de_renda: z.enum(
-      Object.keys(INCOME_CLASSES) as [keyof typeof INCOME_CLASSES]
-    ),
+    valor: amount.optional().describe("Valor LÍQUIDO que entra"),
+    ...incomeValues,
+    tipo_de_renda: incomeType,
     categoria: z.string().optional().describe("Categoria de receita"),
     conta: z.string().optional().describe("Conta de entrada"),
     data: date.optional().describe("Data prevista; padrão: hoje"),
     ja_recebida: z.boolean().default(false),
     parcelas: installments,
     repetir: repeat,
+    observacao: note,
   }),
   write: true,
   async run(ctx, args) {
     if (args.parcelas && args.repetir) {
       throw new CommandError("Use parcelas OU repetir, não os dois.");
     }
-    const value = parseAmount(args.valor);
+    const gross = hasBreakdown(args);
+    if (gross === (args.valor !== undefined)) {
+      throw new CommandError(
+        "Informe o valor líquido OU o valor_bruto com os descontos."
+      );
+    }
+    const values: { plannedAmount?: string } & Record<string, string> = gross
+      ? breakdown(args, "Planned")
+      : { plannedAmount: parseAmount(args.valor!) };
     const categoryId = args.categoria
       ? findByName(
           await listCategories(ctx, "income"),
@@ -437,8 +420,9 @@ const lancarReceita = command({
         incomeClass: INCOME_CLASSES[args.tipo_de_renda],
         categoryId,
         accountId: await findAccountId(ctx, args.conta),
-        plannedAmount: value,
+        ...values,
         dueDate,
+        note: args.observacao ?? "",
         recurrence: args.parcelas
           ? "installment"
           : args.repetir
@@ -448,13 +432,16 @@ const lancarReceita = command({
       })
     );
 
+    const created = await firstCreated(ctx);
+    const value =
+      moneyText(created?.planned_amount) ?? values.plannedAmount ?? "0.00";
     if (args.ja_recebida) {
-      const created = await firstCreated(ctx);
       const result = created
         ? await markRealized({
             transactionId: created.id,
-            amount: moneyText(created.planned_amount) ?? value,
+            amount: value,
             date: dueDate,
+            ...(gross ? breakdown(args, "Actual", created) : {}),
           })
         : { error: "sem lançamento" };
       if ("error" in result) {
@@ -470,11 +457,25 @@ const lancarReceita = command({
   },
 });
 
+// Campos de editar_lancamento que cada tipo aceita, além de descrição, valor,
+// data, conta e observação. O resto é recusado: ignorar faria a IA dizer que
+// mudou o que não mudou.
+const EDITABLE: Record<string, readonly string[]> = {
+  consumer_expense: ["categoria", "dados_de_pagamento"],
+  income: ["categoria", "tipo_de_renda", ...BREAKDOWN_KEYS],
+  investment_contribution: [],
+  consumer_financing: ["categoria"],
+  debt_payment: [],
+  project_cost: ["categoria_de_custo"],
+  project_income: [],
+  transfer: ["conta_destino"],
+};
+
 const editarLancamento = command({
   name: "editar_lancamento",
   title: "Editar lançamento",
   description:
-    "Altera uma despesa, receita ou aporte EM ABERTO (só o lançamento informado, não a série). Envie apenas o que muda. Se já estiver pago, reabra antes, edite e marque como pago de novo.",
+    "Altera um lançamento EM ABERTO (só o informado, não a série): despesa, receita, aporte, parcela de dívida, custo ou receita de projeto e transferência. Envie apenas o que muda. Se já estiver pago, reabra antes, edite e marque como pago de novo. Em receita com bruto, mudar só valor passa a valer o líquido e descarta os descontos; para mantê-los mude valor_bruto.",
   schema: z.object({
     id: transactionId,
     descricao: z.string().min(1).max(140).optional(),
@@ -482,6 +483,12 @@ const editarLancamento = command({
     data: date.optional().describe("Novo vencimento"),
     categoria: z.string().optional(),
     conta: z.string().optional(),
+    conta_destino: z.string().optional().describe("Só transferência"),
+    observacao: note,
+    tipo_de_renda: incomeType.optional(),
+    ...incomeValues,
+    categoria_de_custo: z.string().optional().describe("Só custo de projeto"),
+    dados_de_pagamento: paymentData,
   }),
   write: true,
   destructive: true,
@@ -492,84 +499,127 @@ const editarLancamento = command({
         "Este lançamento não está em aberto. Use reabrir_lancamento (ou alterar_situacao para reativar) e edite depois."
       );
     }
-    if (row.nature === "investment_contribution") {
-      check(
-        await updateContribution({
-          transactionId: row.id,
-          amount:
-            args.valor === undefined
-              ? moneyText(row.planned_amount)
-              : parseAmount(args.valor),
-          date: args.data ?? (row.due_date as string),
-          accountId: args.conta
-            ? await findAccountId(ctx, args.conta)
-            : ((row.account_id as string | null) ?? ""),
-        })
-      );
-      return { summary: `"${row.description}" editado(a)`, data: {} };
-    }
-    const isIncome = row.nature === "income";
-    if (!isIncome && row.nature !== "consumer_expense") {
+    const allowed = EDITABLE[row.nature];
+    if (!allowed) {
       throw new CommandError(
-        `Não dá para editar ${NATURE_LABELS[row.nature]} por aqui. Oriente a editar no site, ou exclua e lance novamente.`
+        `Não dá para editar ${NATURE_LABELS[row.nature]}. Exclua e lance novamente.`
       );
     }
+    const refused = [
+      "categoria",
+      "tipo_de_renda",
+      ...BREAKDOWN_KEYS,
+      "categoria_de_custo",
+      "dados_de_pagamento",
+      "conta_destino",
+    ].filter(
+      (key) =>
+        args[key as keyof typeof args] !== undefined && !allowed.includes(key)
+    );
+    if (refused.length > 0) {
+      throw new CommandError(
+        `Não se aplica a ${NATURE_LABELS[row.nature]}: ${refused.join(", ")}.`
+      );
+    }
+
     const value = args.valor === undefined ? null : parseAmount(args.valor);
+    const planned = value ?? moneyText(row.planned_amount);
+    const description = args.descricao ?? row.description;
+    const accountId = args.conta
+      ? await findAccountId(ctx, args.conta)
+      : ((row.account_id as string | null) ?? "");
+    const dueDate = args.data ?? (row.due_date as string | null) ?? undefined;
     const categoryId = args.categoria
       ? findByName(
-          await listCategories(ctx, isIncome ? "income" : "expense"),
+          await listCategories(
+            ctx,
+            row.nature === "income" ? "income" : "expense"
+          ),
           args.categoria,
           "categoria"
         ).id
       : ((row.category_id as string | null) ?? "");
-    const common = {
-      transactionId: row.id,
-      description: args.descricao ?? row.description,
-      categoryId,
-      accountId: args.conta
-        ? await findAccountId(ctx, args.conta)
-        : ((row.account_id as string | null) ?? ""),
-      dueDate: args.data ?? (row.due_date as string),
-    };
 
-    if (isIncome) {
-      const gross = moneyText(row.gross_amount_planned);
-      const deduction = (key: string) => moneyText(row[key]) ?? "0.00";
+    if (row.nature === "investment_contribution") {
+      check(
+        await updateContribution({
+          transactionId: row.id,
+          amount: planned,
+          date: dueDate ?? todayISO(),
+          accountId,
+          description: args.descricao,
+          note: args.observacao,
+        })
+      );
+    } else if (row.nature === "income") {
+      const gross = hasBreakdown(args);
+      if (gross && value !== null) {
+        throw new CommandError(
+          "Informe o valor líquido OU o bruto com os descontos."
+        );
+      }
       check(
         await updateIncome({
-          ...common,
-          incomeClass: row.income_class,
-          note: (row.note as string | null) ?? "",
-          // Mudar o valor troca para "líquido informado"; senão o bruto e os
-          // descontos continuam como estavam.
-          ...(gross && value === null
-            ? {
-                grossPlanned: gross,
-                taxPlanned: deduction("tax_amount_planned"),
-                socialSecurityPlanned: deduction(
-                  "social_security_amount_planned"
-                ),
-                feePlanned: deduction("fee_amount_planned"),
-                commissionPlanned: deduction("commission_amount_planned"),
-                otherDeductionsPlanned: deduction(
-                  "other_deductions_amount_planned"
-                ),
-              }
-            : { plannedAmount: value ?? moneyText(row.planned_amount) }),
+          transactionId: row.id,
+          description,
+          categoryId,
+          accountId,
+          dueDate,
+          incomeClass: args.tipo_de_renda
+            ? INCOME_CLASSES[args.tipo_de_renda]
+            : row.income_class,
+          note: args.observacao ?? (row.note as string | null) ?? "",
+          // Sem mexer no valor, o bruto e os descontos continuam como estão.
+          ...(gross || (value === null && row.gross_amount_planned !== null)
+            ? breakdown(args, "Planned", row)
+            : { plannedAmount: planned }),
+        })
+      );
+    } else if (row.nature === "consumer_expense") {
+      check(
+        await updateExpense({
+          transactionId: row.id,
+          description,
+          categoryId,
+          accountId,
+          dueDate,
+          plannedAmount: planned,
+          note: args.observacao,
+          paymentInstruction: paymentInstruction(args.dados_de_pagamento),
         })
       );
     } else {
+      let costCategoryId: string | undefined;
+      if (args.categoria_de_custo) {
+        const categories = (
+          await ctx.supabase
+            .from("project_cost_categories")
+            .select("id, name")
+            .eq("project_id", row.project_id as string)
+        ).data;
+        costCategoryId = findByName(
+          (categories ?? []).map((c) => ({ id: c.id, nome: c.name })),
+          args.categoria_de_custo,
+          "categoria de custo"
+        ).id;
+      }
       check(
-        await updateExpense({
-          ...common,
-          plannedAmount: value ?? moneyText(row.planned_amount),
+        await updateEntry({
+          transactionId: row.id,
+          description,
+          plannedAmount: planned,
+          dueDate: args.data ?? "",
+          accountId,
+          counterAccountId: args.conta_destino
+            ? await findAccountId(ctx, args.conta_destino)
+            : undefined,
+          categoryId: args.categoria ? categoryId : undefined,
+          costCategoryId,
+          note: args.observacao,
         })
       );
     }
-    return {
-      summary: `"${common.description}" editado(a)`,
-      data: {},
-    };
+    return { summary: `"${description}" editado(a)`, data: {} };
   },
 });
 
@@ -611,10 +661,17 @@ const marcarComoPago = command({
     valor: amount.optional(),
     data: date.optional().describe("Data do pagamento; padrão: hoje"),
     parcial: z.boolean().default(false),
+    ...incomeValues,
   }),
   write: true,
   async run(ctx, args) {
     const row = await getTransaction(ctx, args.id);
+    const gross = hasBreakdown(args);
+    if (gross && (row.nature !== "income" || args.parcial)) {
+      throw new CommandError(
+        "Bruto e descontos só valem para o recebimento total de uma receita."
+      );
+    }
     if (args.parcial && args.valor === undefined) {
       throw new CommandError("Informe o valor do pagamento parcial.");
     }
@@ -636,8 +693,14 @@ const marcarComoPago = command({
         amount: value,
         date: args.data ?? todayISO(),
         partial: args.parcial,
+        ...(gross ? breakdown(args, "Actual", row) : {}),
       })
     );
+    if (gross) {
+      // O líquido é calculado pelo banco a partir do bruto.
+      const saved = await getTransaction(ctx, row.id);
+      value = moneyText(saved.actual_amount) ?? value;
+    }
     return {
       summary: `Pagamento de ${brl(value)} em "${row.description}"${args.parcial ? " (parcial)" : ""}`,
       data: {},
@@ -707,7 +770,7 @@ const pagarFatura = command({
   }),
   write: true,
   async run(ctx, args) {
-    const card = await findCard(ctx, args.cartao);
+    const card = await findCard(ctx, args.cartao, { includeArchived: true });
     const result = check(
       await payCardInvoice({
         cardId: card.id,
@@ -731,7 +794,7 @@ const reabrirFatura = command({
   write: true,
   destructive: true,
   async run(ctx, args) {
-    const card = await findCard(ctx, args.cartao);
+    const card = await findCard(ctx, args.cartao, { includeArchived: true });
     const result = check(
       await reopenCardInvoice({ cardId: card.id, month: args.mes })
     ) as { count: number };
@@ -753,9 +816,14 @@ const registrarAporte = command({
     data: date.optional().describe("Padrão: hoje"),
     ja_realizado: z.boolean().default(true),
     conta: z.string().optional().describe("Conta de onde saiu"),
+    parcelas: installments,
+    repetir: repeat,
   }),
   write: true,
   async run(ctx, args) {
+    if (args.parcelas && args.repetir) {
+      throw new CommandError("Use parcelas OU repetir, não os dois.");
+    }
     const value = parseAmount(args.valor);
     const investment = findByName(
       await listInvestments(ctx),
@@ -767,8 +835,15 @@ const registrarAporte = command({
         investmentId: investment.id,
         amount: value,
         date: args.data ?? todayISO(),
-        realizedNow: args.ja_realizado,
+        // Programado (repetido ou parcelado) nasce previsto.
+        realizedNow: args.ja_realizado && !args.parcelas && !args.repetir,
         accountId: await findAccountId(ctx, args.conta),
+        recurrence: args.parcelas
+          ? "installment"
+          : args.repetir
+            ? REPEAT[args.repetir]
+            : "none",
+        installmentCount: args.parcelas,
       })
     );
     return {
@@ -789,6 +864,10 @@ const pagarDivida = command({
     tipo: z.enum(["parcela", "amortizacao", "quitacao"]),
     data: date.optional().describe("Padrão: hoje"),
     conta: z.string().optional(),
+    ja_pago: z
+      .boolean()
+      .default(true)
+      .describe("false só programa o pagamento, sem dar como pago"),
   }),
   write: true,
   destructive: true,
@@ -797,9 +876,11 @@ const pagarDivida = command({
     const debt = findByName(await listDebts(ctx), args.divida, "dívida");
     if (args.tipo === "parcela") {
       const { count } = await ctx.supabase
-        .from("transaction_series")
+        .from("transactions")
         .select("id", { count: "exact", head: true })
         .eq("liability_id", debt.id)
+        .not("series_id", "is", null)
+        .in("status", OPEN_STATUSES)
         .is("deleted_at", null);
       if (count) {
         throw new CommandError(
@@ -813,7 +894,7 @@ const pagarDivida = command({
         amount: value,
         date: args.data ?? todayISO(),
         accountId: await findAccountId(ctx, args.conta),
-        realizedNow: true,
+        realizedNow: args.ja_pago,
         kind: {
           parcela: "installment",
           amortizacao: "extra",
@@ -855,20 +936,39 @@ const refazerSerie = command({
       .describe("Primeiro vencimento (ou data da compra, no cartão)"),
     categoria: z.string().optional(),
     conta: z.string().optional(),
-    cartao: z.string().optional(),
+    cartao: z
+      .string()
+      .optional()
+      .describe('Nome do cartão, ou "nenhum" para tirar do cartão'),
     parcelas: installments,
     repetir: repeat,
+    despesa_unica: z
+      .boolean()
+      .optional()
+      .describe("true transforma a série numa despesa só"),
+    observacao: note,
+    dados_de_pagamento: paymentData,
   }),
   write: true,
   destructive: true,
   async run(ctx, args) {
-    if (args.parcelas && args.repetir) {
-      throw new CommandError("Use parcelas OU repetir, não os dois.");
+    if (
+      [args.parcelas, args.repetir, args.despesa_unica].filter(Boolean).length >
+      1
+    ) {
+      throw new CommandError("Use só um: parcelas, repetir ou despesa_unica.");
     }
     const row = await getTransaction(ctx, args.id);
     const current = await getExpenseSeriesDraft({ transactionId: row.id });
     if ("error" in current) throw new CommandError(current.error);
     const draft = current.draft;
+    const recurrence = args.despesa_unica
+      ? "none"
+      : args.parcelas
+        ? "installment"
+        : args.repetir
+          ? REPEAT[args.repetir]
+          : draft.recurrence;
     check(
       await rebuildExpenseSeries({
         transactionId: row.id,
@@ -888,19 +988,58 @@ const refazerSerie = command({
             ? draft.plannedAmount
             : parseAmount(args.valor),
         dueDate: args.data ?? draft.dueDate,
-        cardId: args.cartao
-          ? (await findCard(ctx, args.cartao)).id
-          : draft.cardId,
-        recurrence: args.parcelas
-          ? "installment"
-          : args.repetir
-            ? REPEAT[args.repetir]
-            : draft.recurrence,
-        installmentCount: args.parcelas ?? draft.installmentCount ?? undefined,
+        cardId: !args.cartao
+          ? draft.cardId
+          : normalizeName(args.cartao) === "nenhum"
+            ? ""
+            : (await findCard(ctx, args.cartao)).id,
+        recurrence,
+        installmentCount:
+          recurrence === "installment"
+            ? (args.parcelas ?? draft.installmentCount ?? undefined)
+            : undefined,
+        note: args.observacao,
+        paymentInstruction: paymentInstruction(args.dados_de_pagamento),
       })
     );
     return {
       summary: `Série "${args.descricao ?? draft.description}" refeita`,
+      data: {},
+    };
+  },
+});
+
+const transferir = command({
+  name: "transferir_entre_contas",
+  title: "Transferir entre contas",
+  description:
+    "Registra dinheiro que passou de uma conta da pessoa para outra (não é despesa nem receita e não muda o patrimônio). Só registra: não move dinheiro no banco. Para ver, listar_lancamentos (tipo transferencia).",
+  schema: z.object({
+    de: z.string().describe("Conta de origem"),
+    para: z.string().describe("Conta de destino"),
+    valor: amount,
+    data: date.optional().describe("Padrão: hoje"),
+    descricao: z.string().max(140).optional(),
+    ja_realizada: z.boolean().default(true),
+  }),
+  write: true,
+  async run(ctx, args) {
+    const value = parseAmount(args.valor);
+    const accounts = await listAccounts(ctx);
+    const from = findByName(accounts, args.de, "conta");
+    const to = findByName(accounts, args.para, "conta");
+    check(
+      await createTransfer({
+        fromAccountId: from.id,
+        toAccountId: to.id,
+        amount: value,
+        date: args.data ?? todayISO(),
+        description: args.descricao,
+        realizedNow: args.ja_realizada,
+      })
+    );
+    return {
+      summary: `Transferência de ${brl(value)} de "${from.nome}" para "${to.nome}"`,
       data: {},
     };
   },
@@ -1012,7 +1151,8 @@ const historico = command({
 
 export const AI_COMMANDS: AiCommand[] = [
   obterContexto,
-  listarLancamentos,
+  listingCommand,
+  ...REPORT_COMMANDS,
   lancarDespesa,
   lancarReceita,
   editarLancamento,
@@ -1023,6 +1163,7 @@ export const AI_COMMANDS: AiCommand[] = [
   pagarFatura,
   reabrirFatura,
   registrarAporte,
+  transferir,
   pagarDivida,
   duplicarLancamento,
   refazerSerie,

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
+import { GOAL_LINK_BY_TYPE } from "@/lib/finance/goals";
 import { resolvePermission } from "@/lib/permissions";
 import { nonNegativeMoneySchema } from "@/lib/validation/finance";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
@@ -49,6 +50,11 @@ const goalSchema = z
   .refine((d) => !d.currentValueOverride || d.type === "custom", {
     message: "Valor manual só é permitido em metas personalizadas.",
   })
+  .refine(
+    (d) =>
+      !d.relatedEntityType || GOAL_LINK_BY_TYPE[d.type] === d.relatedEntityType,
+    { message: "Este tipo de meta não aceita esse vínculo." }
+  )
   .refine((d) => d.type !== "project" || d.relatedEntityId, {
     message: "Meta de projeto precisa de um projeto vinculado.",
   });
@@ -257,6 +263,35 @@ export async function archiveGoal(input: unknown): Promise<ActionResult> {
     entity_type: "goal",
     entity_id: parsed.data.goalId,
     summary: "Meta arquivada",
+  });
+
+  revalidatePath("/planejamento");
+  return { success: true };
+}
+
+export async function unarchiveGoal(input: unknown): Promise<ActionResult> {
+  const parsed = goalUpdateSchema.safeParse(input);
+  if (!parsed.success) return { error: "Dados inválidos." };
+  const ctx = await requireGoalEditor();
+  if (!ctx) {
+    return { error: "Você não tem permissão para gerenciar metas." };
+  }
+
+  const { error, count } = await ctx.supabase
+    .from("goals")
+    .update({ archived_at: null, updated_by: ctx.user.id }, { count: "exact" })
+    .eq("id", parsed.data.goalId)
+    .eq("workspace_id", ctx.workspace.id);
+
+  if (error || !count) return { error: GENERIC_ERROR };
+
+  await ctx.supabase.from("audit_logs").insert({
+    workspace_id: ctx.workspace.id,
+    user_id: ctx.user.id,
+    action: "goal.unarchived",
+    entity_type: "goal",
+    entity_id: parsed.data.goalId,
+    summary: "Meta reativada",
   });
 
   revalidatePath("/planejamento");

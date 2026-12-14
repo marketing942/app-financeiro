@@ -1,6 +1,9 @@
 import { z } from "zod";
 
+import { debtTotals } from "@/lib/finance/debt-totals";
+import { GOAL_LINK_BY_TYPE, type GoalType } from "@/lib/finance/goals";
 import { todayISO } from "@/lib/finance/today";
+import { COLOR_PALETTE, ICON_NAMES } from "@/lib/icons";
 import { PERMISSION_KEYS, type PermissionKey } from "@/lib/permissions";
 import {
   createAccount,
@@ -20,18 +23,22 @@ import {
 } from "@/server/ai/command";
 import {
   CommandError,
+  fetchAll,
   findByName,
   listCategories,
   moneyText,
+  normalizeName,
   parseAmount,
   type AiContext,
 } from "@/server/ai/context";
 import {
   addValuation,
   createAsset,
+  deleteAsset,
   deleteSnapshot,
   sellAssetAction,
   takeSnapshot,
+  updateAsset,
 } from "@/server/assets/actions";
 import { deleteCard, saveCard, setCardArchived } from "@/server/cards/actions";
 import {
@@ -39,12 +46,14 @@ import {
   deleteCategory,
   reorderCategory,
   setCategoryArchived,
+  setCategoryLimit,
   updateCategory,
 } from "@/server/categories/actions";
 import { markAlertSeen, refreshAlerts } from "@/server/dashboard/actions";
 import {
   archiveGoal,
   createGoal,
+  unarchiveGoal,
   updateGoal,
   updateGoalProgressValue,
 } from "@/server/goals/actions";
@@ -67,7 +76,12 @@ import {
   addStage,
   createProject,
   deleteProject,
+  removeCostCategory,
+  removeStage,
+  renameStage,
+  saveCostCategory,
   setStageStatus,
+  updateProject,
   updateProjectStatus,
 } from "@/server/projects/actions";
 import {
@@ -161,7 +175,7 @@ const SOURCES: Record<Kind, Source> = {
     name: "name",
     softDelete: true,
     columns:
-      "id, name, type, purchase_value, purchase_date, current_value, ownership_percent, status, sale_value, sale_date, note",
+      "id, name, type, purchase_value, purchase_date, current_value, valuation_date, valuation_source, ownership_percent, liability_id, project_id, status, sale_value, sale_date, sale_costs, note",
   },
   meta: {
     table: "goals",
@@ -185,37 +199,75 @@ async function rows(
   includeArchived = false
 ): Promise<Named[]> {
   const source = SOURCES[kind];
-  let query = ctx.supabase
-    .from(source.table)
-    .select(source.columns)
-    .eq("workspace_id", ctx.workspace.id);
-  if (source.softDelete) query = query.is("deleted_at", null);
-  if (kind === "cartao") query = query.eq("kind", "credit");
-  const { data, error } = await query.limit(200);
-  if (error) throw new CommandError("Não foi possível consultar os cadastros.");
-  return ((data ?? []) as unknown as Row[])
+  const data = await fetchAll<Row>((from, to) => {
+    let query = ctx.supabase
+      .from(source.table)
+      .select(source.columns)
+      .eq("workspace_id", ctx.workspace.id);
+    if (source.softDelete) query = query.is("deleted_at", null);
+    if (kind === "cartao") query = query.eq("kind", "credit");
+    return query.order("id").range(from, to);
+  });
+  return data
     .filter((row) => includeArchived || !row.archived_at)
     .map((row) => ({ ...row, nome: row[source.name] as string }));
 }
+
+const CATEGORY_KIND_LABELS = { expense: "despesa", income: "receita" };
+
+type FindOptions = {
+  // Também os arquivados; havendo um ativo com o mesmo nome, vale o ativo.
+  archived?: boolean;
+  // Só o nome inteiro (ou o id).
+  exact?: boolean;
+  where?: (row: Named) => boolean;
+};
 
 async function find(
   ctx: AiContext,
   kind: Kind,
   name: string,
-  includeArchived = false
+  { archived = false, exact, where }: FindOptions = {}
 ) {
-  return findByName(await rows(ctx, kind, includeArchived), name, kind);
+  let items: (Named & { detalhe: string })[] = (await rows(ctx, kind, archived))
+    .filter(where ?? (() => true))
+    .map((row) => ({
+      ...row,
+      detalhe: [
+        CATEGORY_KIND_LABELS[row.kind as keyof typeof CATEGORY_KIND_LABELS],
+        row.archived_at ? "arquivado" : null,
+      ]
+        .filter(Boolean)
+        .join(", "),
+    }));
+  if (archived && !exact) {
+    const active = items.filter((item) => !item.archived_at);
+    const wanted = normalizeName(name);
+    if (active.some((i) => i.id === name || normalizeName(i.nome) === wanted)) {
+      items = active;
+    }
+  }
+  return findByName(items, name, kind, { exact });
 }
 
-async function list(ctx: AiContext, table: string, columns: string) {
-  const { data, error } = await ctx.supabase
-    .from(table)
-    .select(columns)
-    .eq("workspace_id", ctx.workspace.id)
-    .limit(100);
-  if (error) throw new CommandError("Não foi possível consultar.");
-  return (data ?? []) as unknown as Row[];
+function list(
+  ctx: AiContext,
+  table: string,
+  columns: string,
+  // workspace_settings não tem id.
+  key = "id"
+) {
+  return fetchAll<Row>((from, to) =>
+    ctx.supabase
+      .from(table)
+      .select(columns)
+      .eq("workspace_id", ctx.workspace.id)
+      .order(key)
+      .range(from, to)
+  );
 }
+
+const money = (cents: bigint) => (Number(cents) / 100).toFixed(2);
 
 async function members(ctx: AiContext) {
   const data = await list(
@@ -268,7 +320,54 @@ const verCadastros = command({
     };
     let data: unknown;
     const kind = single[args.tipo];
-    if (kind) {
+    if (kind === "conta") {
+      const [items, balances] = await Promise.all([
+        rows(ctx, kind, true),
+        list(ctx, "account_balances", "account_id, balance", "account_id"),
+      ]);
+      data = {
+        itens: items.map((account) => ({
+          ...account,
+          saldo_atual: moneyText(
+            balances.find((b) => b.account_id === account.id)?.balance
+          ),
+        })),
+      };
+    } else if (kind === "categoria") {
+      const [items, limits] = await Promise.all([
+        rows(ctx, kind, true),
+        list(
+          ctx,
+          "category_limits",
+          "id, category_id, subcategory_id, monthly_limit, active"
+        ),
+      ]);
+      data = {
+        itens: items.map((category) => ({
+          ...category,
+          limite_mensal: moneyText(
+            limits.find(
+              (l) =>
+                l.category_id === category.id && !l.subcategory_id && l.active
+            )?.monthly_limit
+          ),
+        })),
+      };
+    } else if (kind === "divida") {
+      const items = await rows(ctx, kind, true);
+      const totals = debtTotals(
+        items.map((d) => ({
+          status: d.status as string,
+          currentBalance: String(d.current_balance),
+          paidAmount: String(d.paid_amount),
+        }))
+      );
+      data = {
+        saldo_devedor_total: money(totals.balanceCents),
+        total_ja_pago: money(totals.paidCents),
+        itens: items,
+      };
+    } else if (kind) {
       data = { itens: await rows(ctx, kind, true) };
     } else if (args.tipo === "investimentos") {
       data = {
@@ -282,13 +381,32 @@ const verCadastros = command({
         ).filter((y) => !y.deleted_at),
       };
     } else if (args.tipo === "bens_e_patrimonio") {
-      data = {
-        bens: await rows(ctx, "bem"),
-        fotos_do_patrimonio: await list(
+      const [assets, debts, valuations, snapshots] = await Promise.all([
+        rows(ctx, "bem"),
+        rows(ctx, "divida", true),
+        list(
+          ctx,
+          "asset_valuations",
+          "id, asset_id, event_type, value, event_date, source"
+        ),
+        list(
           ctx,
           "net_worth_snapshots",
-          "id, snapshot_date, gross_worth, total_liabilities, net_worth"
+          "id, snapshot_date, gross_worth, total_liabilities, net_worth, investments_total"
         ),
+      ]);
+      data = {
+        bens: assets.map((asset) => ({
+          ...asset,
+          divida_ligada:
+            debts.find((d) => d.id === asset.liability_id)?.nome ?? null,
+          historico_de_valores: valuations
+            .filter((v) => v.asset_id === asset.id)
+            .sort((a, b) =>
+              String(a.event_date).localeCompare(String(b.event_date))
+            ),
+        })),
+        fotos_do_patrimonio: snapshots,
       };
     } else if (args.tipo === "projetos") {
       data = {
@@ -296,12 +414,12 @@ const verCadastros = command({
         etapas: await list(
           ctx,
           "project_stages",
-          "id, project_id, name, status"
+          "id, project_id, name, status, sort_order"
         ),
         categorias_de_custo: await list(
           ctx,
           "project_cost_categories",
-          "id, project_id, name"
+          "id, project_id, name, kind"
         ),
       };
     } else if (args.tipo === "membros_e_convites") {
@@ -318,7 +436,8 @@ const verCadastros = command({
         configuracao: await list(
           ctx,
           "workspace_settings",
-          "reserve_target_months, reserve_manual_target, essential_category_ids"
+          "reserve_target_months, reserve_manual_target, essential_category_ids",
+          "workspace_id"
         ),
         categorias: await listCategories(ctx, "expense"),
       };
@@ -328,7 +447,7 @@ const verCadastros = command({
           await list(
             ctx,
             "alerts",
-            "id, severity, title, body, reference_date, seen_at, resolved_at"
+            "id, severity, title, body, amount, reference_date, seen_at, resolved_at"
           )
         ).filter((a) => !a.resolved_at),
       };
@@ -338,6 +457,16 @@ const verCadastros = command({
 });
 
 // ── Contas, cartões e categorias ─────────────────────────────────────────
+
+const color = z
+  .string()
+  .regex(/^(#[0-9a-fA-F]{6})?$/, "Use uma cor no formato #rrggbb.")
+  .optional()
+  .describe(`Cor (vazio tira). As da tela: ${COLOR_PALETTE.join(", ")}`);
+
+// Não informada: a atual; vazia: nenhuma.
+const chosenColor = (informed: string | undefined, current: unknown) =>
+  (informed ?? (current as string | null)) || undefined;
 
 const ACCOUNT_KINDS = {
   corrente: "checking",
@@ -361,13 +490,16 @@ const salvarConta = command({
     tipo: z.enum(keys(ACCOUNT_KINDS)).optional(),
     instituicao: z.string().max(80).optional(),
     saldo_inicial: amount.optional(),
-    limite: amount.optional(),
+    limite: amount.optional().describe("Vazio remove o limite"),
+    cor: color,
     observacao: z.string().max(500).optional(),
   }),
   write: true,
   destructive: true,
   async run(ctx, args) {
-    const current = args.conta ? await find(ctx, "conta", args.conta) : null;
+    const current = args.conta
+      ? await find(ctx, "conta", args.conta, { archived: true })
+      : null;
     const name = args.nome ?? current?.nome;
     if (!name) throw new CommandError("Informe o nome da conta.");
     const input = {
@@ -381,10 +513,12 @@ const salvarConta = command({
           ? parseSignedAmount(args.saldo_inicial)
           : (moneyText(current?.initial_balance) ?? "0.00"),
       creditLimit:
-        args.limite !== undefined
-          ? parseAmount(args.limite)
-          : (moneyText(current?.credit_limit) ?? ""),
-      color: (current?.color as string | null) ?? undefined,
+        args.limite === undefined
+          ? (moneyText(current?.credit_limit) ?? "")
+          : args.limite === ""
+            ? ""
+            : parseAmount(args.limite),
+      color: chosenColor(args.cor, current?.color),
       note: args.observacao ?? text(current?.note),
     };
     check(
@@ -410,24 +544,32 @@ const salvarCartao = command({
     banco: z.string().max(80).optional(),
     dia_fechamento: z.number().int().min(1).max(31).optional(),
     dia_vencimento: z.number().int().min(1).max(31).optional(),
-    conta_padrao: z.string().optional().describe("Conta que paga a fatura"),
+    conta_padrao: z
+      .string()
+      .optional()
+      .describe('Conta que paga a fatura, ou "nenhuma"'),
+    cor: color,
   }),
   write: true,
   destructive: true,
   async run(ctx, args) {
-    const current = args.cartao ? await find(ctx, "cartao", args.cartao) : null;
+    const current = args.cartao
+      ? await find(ctx, "cartao", args.cartao, { archived: true })
+      : null;
     const label = args.nome ?? current?.nome;
     check(
       await saveCard({
         ...(current ? { cardId: current.id } : {}),
         label,
         institution: args.banco ?? current?.institution,
-        color: (current?.color as string | null) ?? undefined,
+        color: chosenColor(args.cor, current?.color),
         closingDay: args.dia_fechamento ?? current?.closing_day,
         dueDay: args.dia_vencimento ?? current?.due_day,
-        accountId: args.conta_padrao
-          ? await findAccountId(ctx, args.conta_padrao)
-          : text(current?.account_id),
+        accountId: !args.conta_padrao
+          ? text(current?.account_id)
+          : args.conta_padrao.trim().toLowerCase() === "nenhuma"
+            ? ""
+            : await findAccountId(ctx, args.conta_padrao),
       })
     );
     return {
@@ -439,46 +581,108 @@ const salvarCartao = command({
 
 const salvarCategoria = command({
   name: "salvar_categoria",
-  title: "Criar, renomear ou reordenar categoria",
+  title: "Criar ou editar categoria",
   description:
-    "Cria uma categoria (informe tipo e nome), renomeia a informada em categoria ou muda sua posição (mover).",
+    "Cria uma categoria (informe tipo e nome) ou altera a informada em categoria: nome, cor, ícone, posição (mover) e, em despesa, o limite mensal que dispara os alertas (limite_mensal vazio remove).",
   schema: z.object({
     categoria: z.string().optional().describe("Categoria existente"),
     nome: z.string().max(60).optional(),
     tipo: z.enum(["despesa", "receita"]).optional(),
     mover: z.enum(["cima", "baixo"]).optional(),
+    cor: color,
+    icone: z.enum(ICON_NAMES as [string, ...string[]]).optional(),
+    limite_mensal: amount.optional().describe("Vazio remove o limite"),
   }),
   write: true,
   destructive: true,
   async run(ctx, args) {
+    const limit =
+      args.limite_mensal === undefined
+        ? undefined
+        : args.limite_mensal === ""
+          ? ""
+          : parseAmount(args.limite_mensal);
+    if (limit !== undefined) {
+      if (ctx.workspace.role !== "owner") {
+        throw new CommandError(
+          "Apenas o proprietário define limites de categoria."
+        );
+      }
+      if (limit !== "" && Number(limit) <= 0) {
+        throw new CommandError("O limite precisa ser maior que zero.");
+      }
+    }
+    const kind = args.tipo && (args.tipo === "despesa" ? "expense" : "income");
+    const ofKind = (row: Named) => !kind || row.kind === kind;
+
     if (!args.categoria) {
-      if (!args.nome || !args.tipo) {
+      if (!args.nome || !kind) {
         throw new CommandError("Informe nome e tipo da nova categoria.");
+      }
+      if (limit && kind !== "expense") {
+        throw new CommandError("Limite só vale para categoria de despesa.");
       }
       check(
         await createCategory({
           name: args.nome,
-          kind: args.tipo === "despesa" ? "expense" : "income",
+          kind,
+          icon: args.icone,
+          color: args.cor || undefined,
         })
       );
+      if (limit) {
+        const created = await find(ctx, "categoria", args.nome, {
+          where: ofKind,
+        });
+        check(
+          await setCategoryLimit({
+            categoryId: created.id,
+            monthlyLimit: limit,
+          })
+        );
+      }
       return { summary: `Categoria "${args.nome}" criada`, data: {} };
     }
-    const current = await find(ctx, "categoria", args.categoria);
-    if (args.nome) {
+    const current = await find(ctx, "categoria", args.categoria, {
+      archived: true,
+      where: ofKind,
+    });
+    if (limit && current.kind !== "expense") {
+      throw new CommandError("Limite só vale para categoria de despesa.");
+    }
+    if (args.nome || args.cor !== undefined || args.icone) {
       check(
         await updateCategory({
           categoryId: current.id,
-          name: args.nome,
-          icon: (current.icon as string | null) ?? undefined,
-          color: (current.color as string | null) ?? undefined,
+          name: args.nome ?? current.nome,
+          icon: args.icone ?? (current.icon as string | null) ?? undefined,
+          color: chosenColor(args.cor, current.color),
         })
       );
     }
     if (args.mover) {
-      check(
+      const moved = check(
         await reorderCategory({
           categoryId: current.id,
           direction: args.mover === "cima" ? "up" : "down",
+        })
+      );
+      const nothingElse =
+        !args.nome &&
+        args.cor === undefined &&
+        !args.icone &&
+        limit === undefined;
+      if ("atEdge" in moved && nothingElse) {
+        throw new CommandError(
+          `"${current.nome}" já está no ${args.mover === "cima" ? "começo" : "fim"} da lista.`
+        );
+      }
+    }
+    if (limit !== undefined) {
+      check(
+        await setCategoryLimit({
+          categoryId: current.id,
+          monthlyLimit: limit,
         })
       );
     }
@@ -512,13 +716,26 @@ const salvarDivida = command({
     parcelas: z.number().int().min(1).max(600).optional(),
     valor_parcela: amount.optional(),
     primeiro_vencimento: date.optional(),
-    gerar_parcelas: z.boolean().default(true),
+    gerar_parcelas: z.boolean().optional().describe("Padrão: sim"),
     observacao: z.string().max(500).optional(),
   }),
   write: true,
   destructive: true,
   async run(ctx, args) {
     const current = args.divida ? await find(ctx, "divida", args.divida) : null;
+    const fixed = (
+      [
+        "valor_original",
+        "parcelas",
+        "primeiro_vencimento",
+        "gerar_parcelas",
+      ] as const
+    ).filter((key) => args[key] !== undefined);
+    if (current && fixed.length > 0) {
+      throw new CommandError(
+        `Numa dívida já cadastrada não muda: ${fixed.join(", ")}. Para corrigir, exclua (arquivar_ou_excluir) e cadastre de novo.`
+      );
+    }
     const name = args.nome ?? current?.nome;
     const purpose = args.finalidade
       ? PURPOSES[args.finalidade]
@@ -557,7 +774,7 @@ const salvarDivida = command({
         installmentCount: args.parcelas,
         firstDueDate: args.primeiro_vencimento ?? "",
         createSchedule:
-          args.gerar_parcelas &&
+          args.gerar_parcelas !== false &&
           !!args.parcelas &&
           !!installment &&
           !!args.primeiro_vencimento,
@@ -586,16 +803,29 @@ const salvarInvestimento = command({
     subgrupo: z.string().max(80).optional(),
     descricao: z.string().max(500).optional(),
     valor_inicial: amount.optional().describe("Só no cadastro"),
-    meta: amount.optional(),
+    meta: amount.optional().describe("Vazio remove a meta"),
     conta: z.string().optional(),
-    valor_atual: amount.optional().describe("Só na edição"),
+    valor_atual: amount.optional().describe("Saldo de hoje"),
   }),
   write: true,
   destructive: true,
   async run(ctx, args) {
     const current = args.investimento
-      ? await find(ctx, "investimento", args.investimento)
+      ? await find(ctx, "investimento", args.investimento, { archived: true })
       : null;
+    if (current && args.valor_inicial !== undefined) {
+      throw new CommandError(
+        "O valor inicial não muda. Para corrigir o saldo, use valor_atual."
+      );
+    }
+    const [initial, today] = [args.valor_inicial, args.valor_atual].map(
+      (value) => (value === undefined ? undefined : parseAmount(value))
+    );
+    if (!current && initial && today && initial !== today) {
+      throw new CommandError(
+        "No cadastro informe só um: valor_inicial ou valor_atual."
+      );
+    }
     const name = args.nome ?? current?.nome;
     const group = args.grupo ? GROUPS[args.grupo] : current?.investment_group;
     if (!name || !group) {
@@ -607,9 +837,11 @@ const salvarInvestimento = command({
       subgroup: args.subgrupo ?? text(current?.subgroup),
       description: args.descricao ?? text(current?.description),
       targetAmount:
-        args.meta !== undefined
-          ? parseAmount(args.meta)
-          : (moneyText(current?.target_amount) ?? ""),
+        args.meta === undefined
+          ? (moneyText(current?.target_amount) ?? "")
+          : args.meta === ""
+            ? ""
+            : parseAmount(args.meta),
       accountId: args.conta
         ? await findAccountId(ctx, args.conta)
         : text(current?.account_id),
@@ -619,17 +851,11 @@ const salvarInvestimento = command({
         ? await updateInvestment({
             ...input,
             investmentId: current.id,
-            currentValue:
-              args.valor_atual === undefined
-                ? ""
-                : parseAmount(args.valor_atual),
+            currentValue: today ?? "",
           })
         : await createInvestment({
             ...input,
-            initialAmount:
-              args.valor_inicial === undefined
-                ? "0"
-                : parseAmount(args.valor_inicial),
+            initialAmount: initial ?? today ?? "0",
           })
     );
     return {
@@ -643,7 +869,7 @@ const registrarRendimento = command({
   name: "registrar_rendimento",
   title: "Registrar rendimento de um mês",
   description:
-    "Rendimento (ou prejuízo, com valor negativo) de um investimento num mês. Só o que a pessoa informar; nunca calcule rentabilidade.",
+    "Rendimento (ou prejuízo, com valor negativo) de um investimento num mês. Só o que a pessoa informar; nunca calcule rentabilidade. Para corrigir um já lançado, exclua-o (arquivar_ou_excluir, tipo rendimento) e registre de novo.",
   schema: z.object({
     investimento: z.string(),
     mes: month,
@@ -675,7 +901,13 @@ const configurarReserva = command({
   description:
     "Define a meta da reserva: quantos meses das despesas essenciais, uma meta fixa e quais categorias são essenciais. Envie só o que muda; meta_fixa vazia remove a meta fixa.",
   schema: z.object({
-    meses: z.number().int().min(1).max(60).optional(),
+    meses: z
+      .number()
+      .int()
+      .min(0)
+      .max(60)
+      .optional()
+      .describe("0 tira a meta em meses"),
     meta_fixa: amount.optional(),
     categorias_essenciais: z.array(z.string()).optional(),
   }),
@@ -696,7 +928,8 @@ const configurarReserva = command({
     }
     check(
       await updateReserveSettings({
-        targetMonths: args.meses ?? current?.reserve_target_months ?? undefined,
+        targetMonths:
+          (args.meses ?? current?.reserve_target_months) || undefined,
         manualTarget:
           args.meta_fixa === undefined
             ? (moneyText(current?.reserve_manual_target) ?? "")
@@ -761,6 +994,52 @@ const cadastrarBem = command({
       })
     );
     return { summary: `Bem "${args.nome}" (${brl(value)})`, data: {} };
+  },
+});
+
+const editarBem = command({
+  name: "editar_bem",
+  title: "Corrigir o cadastro de um bem",
+  description:
+    "Corrige nome, tipo, valor e data de compra, participação, dívida ligada e observação. Envie só o que muda. Para registrar que o bem passou a valer outra quantia, use avaliar_bem.",
+  schema: z.object({
+    bem: z.string(),
+    nome: z.string().min(1).max(100).optional(),
+    tipo: z.enum(keys(ASSET_TYPES)).optional(),
+    valor_de_compra: amount.optional(),
+    data_de_compra: date.optional(),
+    participacao: z.number().min(0.01).max(100).optional(),
+    divida: z
+      .string()
+      .optional()
+      .describe('Dívida ligada ao bem, ou "nenhuma"'),
+    observacao: z.string().max(500).optional(),
+  }),
+  write: true,
+  destructive: true,
+  async run(ctx, args) {
+    const asset = await find(ctx, "bem", args.bem);
+    const name = args.nome ?? asset.nome;
+    check(
+      await updateAsset({
+        assetId: asset.id,
+        name,
+        type: args.tipo ? ASSET_TYPES[args.tipo] : asset.type,
+        purchaseValue:
+          args.valor_de_compra === undefined
+            ? moneyText(asset.purchase_value)
+            : parseAmount(args.valor_de_compra),
+        purchaseDate: args.data_de_compra ?? text(asset.purchase_date),
+        ownershipPercent: args.participacao ?? Number(asset.ownership_percent),
+        liabilityId: !args.divida
+          ? text(asset.liability_id)
+          : args.divida.trim().toLowerCase() === "nenhuma"
+            ? ""
+            : (await find(ctx, "divida", args.divida)).id,
+        note: args.observacao ?? text(asset.note),
+      })
+    );
+    return { summary: `Bem "${name}" corrigido`, data: {} };
   },
 });
 
@@ -883,7 +1162,10 @@ const salvarMeta = command({
     inicio: date.optional(),
     fim: date.optional(),
     tipo_de_vinculo: z.enum(keys(LINKS)).optional(),
-    vinculo: z.string().optional().describe("Nome do cadastro ligado"),
+    vinculo: z
+      .string()
+      .optional()
+      .describe('Nome do cadastro ligado, ou "nenhum"'),
     valor_atual: amount.optional(),
     observacao: z.string().max(500).optional(),
   }),
@@ -903,17 +1185,31 @@ const salvarMeta = command({
     }
     const override =
       args.valor_atual === undefined ? "" : parseAmount(args.valor_atual);
+    // Recusa antes de gravar, para não deixar a meta mudada pela metade.
+    if (override && type !== "custom") {
+      throw new CommandError("valor_atual só vale para meta personalizada.");
+    }
+    if (args.tipo_de_vinculo && !args.vinculo) {
+      throw new CommandError("Informe vinculo (o nome do cadastro ligado).");
+    }
+    // Trocar o tipo da meta solta o vínculo antigo, que não vale para o novo.
+    const retyped = !!current && type !== current.type;
     let related = {
-      relatedEntityType: text(current?.related_entity_type),
-      relatedEntityId: text(current?.related_entity_id),
+      relatedEntityType: retyped ? "" : text(current?.related_entity_type),
+      relatedEntityId: retyped ? "" : text(current?.related_entity_id),
     };
-    if (args.vinculo) {
+    if (args.vinculo && normalizeName(args.vinculo) === "nenhum") {
+      related = { relatedEntityType: "", relatedEntityId: "" };
+    } else if (args.vinculo) {
       if (!args.tipo_de_vinculo) {
         throw new CommandError("Informe tipo_de_vinculo.");
       }
+      if (GOAL_LINK_BY_TYPE[type as GoalType] !== LINKS[args.tipo_de_vinculo]) {
+        throw new CommandError("Este tipo de meta não aceita esse vínculo.");
+      }
       const items =
         args.tipo_de_vinculo === "categoria"
-          ? await listCategories(ctx, "expense")
+          ? await listCategories(ctx, type === "income" ? "income" : "expense")
           : await rows(ctx, args.tipo_de_vinculo);
       related = {
         relatedEntityType: LINKS[args.tipo_de_vinculo],
@@ -1019,22 +1315,138 @@ const cadastrarProjeto = command({
   },
 });
 
+const COST_KINDS = {
+  direto: "direct",
+  imposto: "tax",
+  comissao: "commission",
+  taxa: "fee",
+  despesa_de_venda: "selling_expense",
+} as const;
+
 const alterarProjeto = command({
   name: "alterar_projeto",
-  title: "Mudar situação e etapas de um projeto",
+  title: "Editar um projeto, etapas e categorias de custo",
   description:
-    "Muda a situação do projeto, cria uma etapa (nova_etapa) ou muda a situação de uma etapa (etapa + situacao_da_etapa).",
+    "Muda os dados do projeto (envie só o que muda) e a situação; cria, renomeia, remove ou muda a situação de etapas; cria, renomeia ou remove categorias de custo. Categoria direta entra no resultado bruto; as demais só no líquido. Confirme antes de remover.",
   schema: z.object({
     projeto: z.string(),
+    nome: z.string().min(1).max(100).optional(),
+    tipo: z.enum(keys(PROJECT_TYPES)).optional(),
+    descricao: z.string().max(1000).optional(),
+    inicio: date.optional(),
+    fim_previsto: date.optional(),
+    orcamento: amount.optional(),
+    valor_de_venda_previsto: amount.optional(),
     situacao: z.enum(keys(PROJECT_STATUSES)).optional(),
     nova_etapa: z.string().max(100).optional(),
-    etapa: z.string().optional(),
+    etapa: z.string().optional().describe("Etapa existente"),
     situacao_da_etapa: z.enum(keys(STAGE_STATUSES)).optional(),
+    novo_nome_da_etapa: z.string().max(100).optional(),
+    remover_etapa: z.boolean().optional(),
+    nova_categoria_de_custo: z.string().max(60).optional(),
+    categoria_de_custo: z.string().optional().describe("Categoria existente"),
+    novo_nome_da_categoria: z.string().max(60).optional(),
+    tipo_de_categoria: z
+      .enum(keys(COST_KINDS))
+      .optional()
+      .describe("Da categoria nova ou editada; padrão da nova: direto"),
+    remover_categoria_de_custo: z.boolean().optional(),
   }),
   write: true,
   destructive: true,
   async run(ctx, args) {
     const project = await find(ctx, "projeto", args.projeto);
+    const done: string[] = [];
+    const given = (...names: (keyof typeof args)[]) =>
+      names.filter((name) => args[name] !== undefined);
+    const stageFlags = given(
+      "situacao_da_etapa",
+      "novo_nome_da_etapa",
+      "remover_etapa"
+    );
+    if (!args.etapa && stageFlags.length > 0) {
+      throw new CommandError(`Informe a etapa para: ${stageFlags.join(", ")}.`);
+    }
+    if (args.etapa && stageFlags.length === 0) {
+      throw new CommandError("Diga o que mudar na etapa.");
+    }
+    const categoryFlags = given(
+      "novo_nome_da_categoria",
+      "remover_categoria_de_custo"
+    );
+    if (!args.categoria_de_custo && categoryFlags.length > 0) {
+      throw new CommandError(
+        `Informe categoria_de_custo para: ${categoryFlags.join(", ")}.`
+      );
+    }
+    if (
+      args.tipo_de_categoria &&
+      !args.categoria_de_custo &&
+      !args.nova_categoria_de_custo
+    ) {
+      throw new CommandError("Informe de qual categoria é tipo_de_categoria.");
+    }
+    const ofProject = async (table: string, columns: string) =>
+      (await list(ctx, table, columns))
+        .filter((row) => row.project_id === project.id)
+        .map((row) => ({
+          id: row.id,
+          nome: row.name as string,
+          kind: row.kind as string,
+        }));
+    const stage = args.etapa
+      ? findByName(
+          await ofProject("project_stages", "id, project_id, name"),
+          args.etapa,
+          "etapa",
+          { exact: args.remover_etapa }
+        )
+      : null;
+    const category = args.categoria_de_custo
+      ? findByName(
+          await ofProject(
+            "project_cost_categories",
+            "id, project_id, name, kind"
+          ),
+          args.categoria_de_custo,
+          "categoria de custo",
+          { exact: args.remover_categoria_de_custo }
+        )
+      : null;
+    const amountOr = (value: string | number | undefined, current: unknown) =>
+      value === undefined
+        ? (moneyText(current) ?? "")
+        : value === ""
+          ? ""
+          : parseAmount(value);
+
+    const changesData = [
+      args.nome,
+      args.tipo,
+      args.descricao,
+      args.inicio,
+      args.fim_previsto,
+      args.orcamento,
+      args.valor_de_venda_previsto,
+    ].some((value) => value !== undefined);
+    if (changesData) {
+      check(
+        await updateProject({
+          projectId: project.id,
+          name: args.nome ?? project.nome,
+          type: args.tipo ? PROJECT_TYPES[args.tipo] : project.type,
+          description: args.descricao ?? text(project.description),
+          startDate: args.inicio ?? text(project.start_date),
+          expectedEndDate: args.fim_previsto ?? text(project.expected_end_date),
+          budget: amountOr(args.orcamento, project.budget),
+          expectedSaleValue: amountOr(
+            args.valor_de_venda_previsto,
+            project.expected_sale_value
+          ),
+        })
+      );
+      done.push("dados");
+    }
     if (args.situacao) {
       check(
         await updateProjectStatus({
@@ -1042,23 +1454,72 @@ const alterarProjeto = command({
           status: PROJECT_STATUSES[args.situacao],
         })
       );
+      done.push("situação");
     }
     if (args.nova_etapa) {
       check(await addStage({ projectId: project.id, name: args.nova_etapa }));
+      done.push(`etapa "${args.nova_etapa}" criada`);
     }
-    if (args.etapa && args.situacao_da_etapa) {
-      const stages = (await list(ctx, "project_stages", "id, project_id, name"))
-        .filter((s) => s.project_id === project.id)
-        .map((s) => ({ id: s.id, nome: s.name as string }));
-      const stage = findByName(stages, args.etapa, "etapa");
+
+    if (stage) {
+      if (args.remover_etapa) {
+        check(await removeStage({ stageId: stage.id }));
+        done.push(`etapa "${stage.nome}" removida`);
+      } else {
+        if (args.situacao_da_etapa) {
+          check(
+            await setStageStatus({
+              stageId: stage.id,
+              status: STAGE_STATUSES[args.situacao_da_etapa],
+            })
+          );
+        }
+        if (args.novo_nome_da_etapa) {
+          check(
+            await renameStage({
+              stageId: stage.id,
+              name: args.novo_nome_da_etapa,
+            })
+          );
+        }
+        done.push(`etapa "${stage.nome}"`);
+      }
+    }
+
+    if (args.nova_categoria_de_custo) {
       check(
-        await setStageStatus({
-          stageId: stage.id,
-          status: STAGE_STATUSES[args.situacao_da_etapa],
+        await saveCostCategory({
+          projectId: project.id,
+          name: args.nova_categoria_de_custo,
+          kind: COST_KINDS[args.tipo_de_categoria ?? "direto"],
         })
       );
+      done.push(`categoria "${args.nova_categoria_de_custo}" criada`);
     }
-    return { summary: `Projeto "${project.nome}" atualizado`, data: {} };
+    if (category) {
+      if (args.remover_categoria_de_custo) {
+        check(await removeCostCategory({ costCategoryId: category.id }));
+        done.push(`categoria "${category.nome}" removida`);
+      } else {
+        check(
+          await saveCostCategory({
+            projectId: project.id,
+            costCategoryId: category.id,
+            name: args.novo_nome_da_categoria ?? category.nome,
+            kind: args.tipo_de_categoria
+              ? COST_KINDS[args.tipo_de_categoria]
+              : category.kind,
+          })
+        );
+        done.push(`categoria "${category.nome}"`);
+      }
+    }
+
+    if (done.length === 0) throw new CommandError("Informe o que mudar.");
+    return {
+      summary: `Projeto "${project.nome}": ${done.join(", ")}`,
+      data: {},
+    };
   },
 });
 
@@ -1081,6 +1542,9 @@ const lancarNoProjeto = command({
   async run(ctx, args) {
     const project = await find(ctx, "projeto", args.projeto);
     const value = parseAmount(args.valor);
+    if (args.categoria_de_custo && args.tipo !== "custo") {
+      throw new CommandError("categoria_de_custo só vale para custo.");
+    }
     let costCategoryId = "";
     if (args.categoria_de_custo) {
       const categories = (
@@ -1127,6 +1591,7 @@ const REMOVABLE = [
   "divida",
   "meta",
   "projeto",
+  "bem",
   "rendimento",
   "foto_do_patrimonio",
 ] as const;
@@ -1137,8 +1602,9 @@ const ACTIONS_BY_TYPE: Record<(typeof REMOVABLE)[number], string[]> = {
   categoria: ["arquivar", "reativar", "excluir"],
   investimento: ["arquivar", "reativar", "excluir"],
   divida: ["excluir"],
-  meta: ["arquivar"],
+  meta: ["arquivar", "reativar"],
   projeto: ["excluir"],
+  bem: ["excluir"],
   rendimento: ["excluir"],
   foto_do_patrimonio: ["excluir"],
 };
@@ -1147,12 +1613,16 @@ const arquivarOuExcluir = command({
   name: "arquivar_ou_excluir",
   title: "Arquivar, reativar ou excluir um cadastro",
   description:
-    "Arquivar só esconde das listas; excluir remove. Confirme com a pessoa antes de excluir. Metas só arquivam; projetos, rendimentos e fotos do patrimônio só excluem; excluir dívida remove também as parcelas em aberto (pagamentos feitos ficam); bens não têm exclusão no sistema. Para rendimento e foto use o id de ver_cadastros.",
+    "Arquivar só esconde das listas; excluir remove. Confirme com a pessoa antes de excluir. Metas arquivam e reativam; projetos, bens, rendimentos e fotos do patrimônio só excluem; excluir dívida remove também as parcelas em aberto (pagamentos feitos ficam). Excluir um bem é para cadastro errado: se foi vendido, use vender_bem. Para rendimento e foto use o id de ver_cadastros.",
   schema: z.object({
     tipo: z.enum(REMOVABLE),
     acao: z.enum(["arquivar", "reativar", "excluir"]),
     nome: z.string().optional(),
     id: z.string().uuid().optional(),
+    tipo_de_categoria: z
+      .enum(["despesa", "receita"])
+      .optional()
+      .describe("Quando há categoria de mesmo nome nos dois"),
   }),
   write: true,
   destructive: true,
@@ -1183,7 +1653,17 @@ const arquivarOuExcluir = command({
 
     const wanted = args.id ?? args.nome;
     if (!wanted) throw new CommandError("Informe o nome.");
-    const item = await find(ctx, tipo, wanted, true);
+    const item = await find(ctx, tipo, wanted, {
+      archived: true,
+      // Excluir pede o nome inteiro; reativar olha só o que está arquivado.
+      exact: acao === "excluir",
+      where: (row) =>
+        (acao !== "reativar" || !!row.archived_at) &&
+        (acao !== "arquivar" || !row.archived_at) &&
+        (!args.tipo_de_categoria ||
+          row.kind ===
+            (args.tipo_de_categoria === "despesa" ? "expense" : "income")),
+    });
     const archived = acao === "arquivar";
     const remove = acao === "excluir";
     const run = {
@@ -1204,8 +1684,12 @@ const arquivarOuExcluir = command({
           ? deleteInvestment({ investmentId: item.id })
           : setInvestmentArchived({ investmentId: item.id }, archived),
       divida: () => deleteLiability({ liabilityId: item.id }),
-      meta: () => archiveGoal({ goalId: item.id }),
+      meta: () =>
+        archived
+          ? archiveGoal({ goalId: item.id })
+          : unarchiveGoal({ goalId: item.id }),
       projeto: () => deleteProject({ projectId: item.id }),
+      bem: () => deleteAsset({ assetId: item.id }),
     }[tipo];
     check(await run());
     return { summary: `${tipo} "${item.nome}" ${done}`, data: {} };
@@ -1280,7 +1764,9 @@ const gerenciarMembros = command({
         .filter((i) => i.status === "pending")
         .map((i) => ({ id: i.id, nome: i.email as string }));
       if (!args.email) throw new CommandError("Informe o e-mail.");
-      const invite = findByName(pending, args.email, "convite");
+      const invite = findByName(pending, args.email, "convite", {
+        exact: true,
+      });
       check(await revokeInvitation({ invitationId: invite.id }));
       return { summary: `Convite de ${invite.nome} cancelado`, data: {} };
     }
@@ -1289,7 +1775,8 @@ const gerenciarMembros = command({
     const member = findByName(
       (await members(ctx)).filter((m) => m.papel === "assistente"),
       args.membro,
-      "membro"
+      "membro",
+      { exact: true }
     );
     const input = { memberId: member.id };
     if (args.acao === "remover") {
@@ -1322,9 +1809,12 @@ const alterarNomes = command({
   }),
   write: true,
   destructive: true,
-  async run(_ctx, args) {
+  async run(ctx, args) {
     if (!args.nome && !args.nome_do_espaco) {
       throw new CommandError("Informe o que mudar.");
+    }
+    if (args.nome_do_espaco && ctx.workspace.role !== "owner") {
+      throw new CommandError("Só o proprietário muda o nome do espaço.");
     }
     if (args.nome) check(await updateProfile({ fullName: args.nome }));
     if (args.nome_do_espaco) {
@@ -1365,6 +1855,7 @@ export const REGISTRATION_COMMANDS: AiCommand[] = [
   registrarRendimento,
   configurarReserva,
   cadastrarBem,
+  editarBem,
   avaliarBem,
   venderBem,
   fotoDoPatrimonio,

@@ -70,30 +70,46 @@ export function normalizeName(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 }
 
-// Localiza um cadastro pelo id ou pelo nome, sem adivinhar quando há dúvida.
-export function findByName<T extends { id: string; nome: string }>(
-  items: T[],
-  input: string,
-  kind: string
-): T {
-  const wanted = normalizeName(input);
-  const exact =
-    items.find((i) => i.id === input) ??
-    items.find((i) => normalizeName(i.nome) === wanted);
-  if (exact) return exact;
-  const partial = items.filter((i) => {
-    const name = normalizeName(i.nome);
-    return name.includes(wanted) || wanted.includes(name);
-  });
-  if (partial.length === 1) return partial[0]!;
+// Só as palavras do nome, para comparar sem pontuação.
+const wordsOf = (value: string) =>
+  ` ${normalizeName(value)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .join(" ")} `;
 
-  const options = (partial.length ? partial : items)
+// Localiza um cadastro pelo id ou pelo nome, sem adivinhar quando há dúvida.
+// Parte do nome só vale por palavras inteiras ("Ana" não é "Mariana"); com
+// `exact`, usado para excluir e mexer em acessos, só o nome inteiro vale.
+export function findByName<
+  T extends { id: string; nome: string; detalhe?: string },
+>(items: T[], input: string, kind: string, options?: { exact?: boolean }): T {
+  const byId = items.find((i) => i.id === input);
+  if (byId) return byId;
+
+  const wanted = normalizeName(input);
+  const same = items.filter((i) => normalizeName(i.nome) === wanted);
+  if (same.length === 1) return same[0]!;
+  if (same.length > 1) {
+    const ids = same
+      .map((i) => (i.detalhe ? `${i.id} (${i.detalhe})` : i.id))
+      .join(", ");
+    throw new CommandError(
+      `Há mais de um(a) ${kind} com o nome "${input}": ${ids}. Pergunte qual é e informe o id.`
+    );
+  }
+
+  const partial = items.filter((i) => wordsOf(i.nome).includes(wordsOf(input)));
+  if (partial.length === 1 && !options?.exact) return partial[0]!;
+
+  const names = (partial.length ? partial : items)
     .map((i) => i.nome)
     .join(", ");
   throw new CommandError(
-    partial.length
-      ? `Há mais de um(a) ${kind} parecido(a) com "${input}": ${options}. Pergunte qual é.`
-      : `Não existe ${kind} "${input}". Opções: ${options || "nenhum cadastro"}.`
+    partial.length > 1
+      ? `Há mais de um(a) ${kind} parecido(a) com "${input}": ${names}. Pergunte qual é.`
+      : partial.length === 1
+        ? `Não há ${kind} com o nome exato "${input}". Parecido: ${names}. Confirme com a pessoa e informe o nome inteiro.`
+        : `Não existe ${kind} "${input}". Opções: ${names || "nenhum cadastro"}.`
   );
 }
 
@@ -121,16 +137,23 @@ export async function listAccounts(ctx: AiContext) {
   return (data ?? []).map((a) => ({ id: a.id, nome: a.name as string }));
 }
 
-export async function listCards(ctx: AiContext) {
-  const { data } = await ctx.supabase
+// Arquivados entram só para pagar ou reabrir faturas antigas.
+export async function listCards(
+  ctx: AiContext,
+  options?: { includeArchived?: boolean }
+) {
+  const query = ctx.supabase
     .from("payment_methods")
-    .select("id, label, closing_day, due_day, account_id")
+    .select("id, label, closing_day, due_day, account_id, archived_at")
     .eq("workspace_id", ctx.workspace.id)
     .eq("kind", "credit")
     .not("due_day", "is", null)
-    .is("archived_at", null)
     .order("label", { ascending: true });
-  return (data ?? []).map((c) => ({
+  const { data } = await query;
+  const rows = (data ?? []).filter(
+    (c) => options?.includeArchived || !c.archived_at
+  );
+  return rows.map((c) => ({
     id: c.id as string,
     nome: c.label as string,
     dia_fechamento: c.closing_day as number,
@@ -185,8 +208,40 @@ export function canDelete(ctx: AiContext): boolean {
   );
 }
 
-export const TRANSACTION_COLUMNS =
-  "id, nature, description, status, planned_amount, actual_amount, due_date, purchase_date, category_id, account_id, payment_method_id, installment_number, installment_count, series_id, income_class, gross_amount_planned, tax_amount_planned, social_security_amount_planned, fee_amount_planned, commission_amount_planned, other_deductions_amount_planned, note, payment_instruction_id";
+// Texto comum, não literal: tipar esta lista estoura a memória do typecheck.
+export const TRANSACTION_COLUMNS: string =
+  "id, nature, description, status, planned_amount, actual_amount, due_date, realized_date, competence_month, purchase_date, category_id, account_id, counter_account_id, payment_method_id, installment_number, installment_count, series_id, income_class, closed_by_payoff, debt_payment_kind, gross_amount_planned, tax_amount_planned, social_security_amount_planned, fee_amount_planned, commission_amount_planned, other_deductions_amount_planned, gross_amount_actual, note, payment_instruction_id, investment_id, liability_id, project_id, project_cost_category_id";
+
+export const INCOME_CLASSES = {
+  ativa_fixa: "active_fixed",
+  ativa_variavel: "active_variable",
+  passiva_fixa: "passive_fixed",
+  passiva_variavel: "passive_variable",
+} as const;
+
+// Descontos de uma receita: nome para a IA → coluna do banco.
+export const DEDUCTIONS = {
+  imposto: "tax",
+  previdencia: "social_security",
+  taxas: "fee",
+  comissoes: "commission",
+  outros_descontos: "other_deductions",
+} as const;
+
+export function incomeBreakdown(row: TransactionRecord) {
+  if (row.gross_amount_planned === null) return {};
+  return {
+    valor_bruto: moneyText(row.gross_amount_planned),
+    ...Object.fromEntries(
+      Object.entries(DEDUCTIONS)
+        .map(([name, column]) => [
+          name,
+          moneyText(row[`${column}_amount_planned`]),
+        ])
+        .filter(([, value]) => value && value !== "0.00")
+    ),
+  };
+}
 
 export type TransactionRecord = Record<string, unknown> & {
   id: string;
@@ -195,7 +250,18 @@ export type TransactionRecord = Record<string, unknown> & {
   status: string;
 };
 
-export function describeRow(row: TransactionRecord) {
+export type RowDescription = {
+  id: string;
+  tipo: string;
+  descricao: string;
+  valor_previsto: string | null;
+  valor_pago: string | null;
+  vencimento: unknown;
+  situacao: string;
+  [extra: string]: unknown;
+};
+
+export function describeRow(row: TransactionRecord): RowDescription {
   return {
     id: row.id,
     tipo: NATURE_LABELS[row.nature] ?? row.nature,
@@ -204,6 +270,27 @@ export function describeRow(row: TransactionRecord) {
     valor_pago: moneyText(row.actual_amount),
     vencimento: row.due_date ?? null,
     situacao: statusLabel(row.nature, row.status),
+    ...(row.closed_by_payoff ? { encerrada_na_quitacao: true } : {}),
+    ...(row.debt_payment_kind
+      ? {
+          tipo_de_pagamento: {
+            installment: "parcela",
+            extra: "amortização",
+            payoff: "quitação",
+          }[row.debt_payment_kind as "installment" | "extra" | "payoff"],
+        }
+      : {}),
+    ...(row.realized_date ? { data_do_pagamento: row.realized_date } : {}),
+    ...(row.purchase_date ? { data_da_compra: row.purchase_date } : {}),
+    ...(row.income_class
+      ? {
+          tipo_de_renda: Object.entries(INCOME_CLASSES).find(
+            ([, value]) => value === row.income_class
+          )?.[0],
+          ...incomeBreakdown(row),
+        }
+      : {}),
+    ...(row.note ? { observacao: row.note } : {}),
     ...(row.installment_count
       ? { parcela: `${row.installment_number}/${row.installment_count}` }
       : {}),
@@ -227,5 +314,48 @@ export async function getTransaction(
       "Lançamento não encontrado. Use listar_lancamentos para obter o id."
     );
   }
-  return data as TransactionRecord;
+  return data as unknown as TransactionRecord;
+}
+
+// Todas as linhas de uma tabela do espaço: o banco devolve no máximo 1000 por
+// consulta, e uma lista cortada em silêncio faria a IA responder errado.
+export async function fetchAll<T = Record<string, unknown>>(
+  build: (
+    from: number,
+    to: number
+  ) => PromiseLike<{
+    data: unknown;
+    error: unknown;
+  }>
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; from < 20_000; from += 1000) {
+    const { data, error } = await build(from, from + 999);
+    if (error) throw new CommandError("Não foi possível consultar.");
+    const page = (data ?? []) as T[];
+    rows.push(...page);
+    if (page.length < 1000) break;
+  }
+  return rows;
+}
+
+// id → nome de um cadastro, incluindo os arquivados (lançamentos antigos
+// continuam apontando para eles).
+export async function namesOf(
+  ctx: AiContext,
+  table: string,
+  column = "name"
+): Promise<{ id: string; nome: string }[]> {
+  const rows = await fetchAll((from, to) =>
+    ctx.supabase
+      .from(table)
+      .select(`id, ${column}` as string)
+      .eq("workspace_id", ctx.workspace.id)
+      .order("id")
+      .range(from, to)
+  );
+  return rows.map((row) => ({
+    id: row.id as string,
+    nome: row[column] as string,
+  }));
 }

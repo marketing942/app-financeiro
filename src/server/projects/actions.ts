@@ -70,6 +70,32 @@ const projectTxSchema = z.object({
   realizedNow: z.boolean().default(true),
 });
 
+const PROJECT_DENIED = "Você não tem permissão para gerenciar projetos.";
+
+const COST_KINDS = [
+  "direct",
+  "tax",
+  "commission",
+  "fee",
+  "selling_expense",
+] as const;
+
+const projectUpdateSchema = projectSchema.extend({
+  projectId: z.string().uuid(),
+});
+
+const stageRenameSchema = z.object({
+  stageId: z.string().uuid(),
+  name: z.string().trim().min(1, "Informe o nome da etapa.").max(100),
+});
+
+const costCategorySchema = z.object({
+  projectId: z.string().uuid(),
+  costCategoryId: z.string().uuid().optional(),
+  name: z.string().trim().min(1, "Informe o nome da categoria.").max(60),
+  kind: z.enum(COST_KINDS),
+});
+
 async function requireProjectEditor() {
   const supabase = await createClient();
   const {
@@ -288,5 +314,152 @@ export async function addProjectTransaction(
 
   revalidatePath(`/projetos/${d.projectId}`);
   revalidatePath("/projetos");
+  return { success: true };
+}
+
+export async function updateProject(input: unknown): Promise<ActionResult> {
+  const parsed = projectUpdateSchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+  const ctx = await requireProjectEditor();
+  if (!ctx) return { error: PROJECT_DENIED };
+
+  const d = parsed.data;
+  const { error, count } = await ctx.supabase
+    .from("business_projects")
+    .update(
+      {
+        name: d.name,
+        type: d.type,
+        description: d.description || null,
+        start_date: d.startDate || null,
+        expected_end_date: d.expectedEndDate || null,
+        budget: d.budget || null,
+        expected_sale_value: d.expectedSaleValue || null,
+        updated_by: ctx.user.id,
+      },
+      { count: "exact" }
+    )
+    .eq("id", d.projectId)
+    .eq("workspace_id", ctx.workspace.id);
+
+  if (error || !count) return { error: GENERIC_ERROR };
+
+  await ctx.supabase.from("audit_logs").insert({
+    workspace_id: ctx.workspace.id,
+    user_id: ctx.user.id,
+    action: "project.updated",
+    entity_type: "business_project",
+    entity_id: d.projectId,
+    summary: `Projeto "${d.name}" editado`,
+  });
+
+  revalidatePath("/projetos");
+  revalidatePath(`/projetos/${d.projectId}`);
+  return { success: true };
+}
+
+export async function renameStage(input: unknown): Promise<ActionResult> {
+  const parsed = stageRenameSchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+  const ctx = await requireProjectEditor();
+  if (!ctx) return { error: PROJECT_DENIED };
+
+  const { data, error } = await ctx.supabase
+    .from("project_stages")
+    .update({ name: parsed.data.name })
+    .eq("id", parsed.data.stageId)
+    .eq("workspace_id", ctx.workspace.id)
+    .select("project_id")
+    .maybeSingle();
+
+  if (error || !data) return { error: GENERIC_ERROR };
+  revalidatePath(`/projetos/${data.project_id}`);
+  return { success: true };
+}
+
+export async function removeStage(input: unknown): Promise<ActionResult> {
+  const parsed = z.object({ stageId: z.string().uuid() }).safeParse(input);
+  if (!parsed.success) return { error: "Dados inválidos." };
+  const ctx = await requireProjectEditor();
+  if (!ctx) return { error: PROJECT_DENIED };
+
+  const { data, error } = await ctx.supabase
+    .from("project_stages")
+    .delete()
+    .eq("id", parsed.data.stageId)
+    .eq("workspace_id", ctx.workspace.id)
+    .select("project_id")
+    .maybeSingle();
+
+  if (error || !data) return { error: GENERIC_ERROR };
+  revalidatePath(`/projetos/${data.project_id}`);
+  return { success: true };
+}
+
+// Cria (sem costCategoryId) ou edita uma categoria de custo do projeto.
+export async function saveCostCategory(input: unknown): Promise<ActionResult> {
+  const parsed = costCategorySchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+  const ctx = await requireProjectEditor();
+  if (!ctx) return { error: PROJECT_DENIED };
+
+  const d = parsed.data;
+  const { data: last } = await ctx.supabase
+    .from("project_cost_categories")
+    .select("sort_order")
+    .eq("project_id", d.projectId)
+    .order("sort_order", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const { error } = d.costCategoryId
+    ? await ctx.supabase
+        .from("project_cost_categories")
+        .update({ name: d.name, kind: d.kind })
+        .eq("id", d.costCategoryId)
+        .eq("workspace_id", ctx.workspace.id)
+    : await ctx.supabase.from("project_cost_categories").insert({
+        workspace_id: ctx.workspace.id,
+        project_id: d.projectId,
+        name: d.name,
+        kind: d.kind,
+        sort_order: (last?.sort_order ?? 0) + 1,
+      });
+
+  if (error?.code === "23505") {
+    return { error: "Já existe uma categoria de custo com esse nome." };
+  }
+  if (error) return { error: GENERIC_ERROR };
+  revalidatePath(`/projetos/${d.projectId}`);
+  return { success: true };
+}
+
+// Os custos que usavam a categoria continuam no projeto, sem categoria.
+export async function removeCostCategory(
+  input: unknown
+): Promise<ActionResult> {
+  const parsed = z
+    .object({ costCategoryId: z.string().uuid() })
+    .safeParse(input);
+  if (!parsed.success) return { error: "Dados inválidos." };
+  const ctx = await requireProjectEditor();
+  if (!ctx) return { error: PROJECT_DENIED };
+
+  const { data, error } = await ctx.supabase
+    .from("project_cost_categories")
+    .delete()
+    .eq("id", parsed.data.costCategoryId)
+    .eq("workspace_id", ctx.workspace.id)
+    .select("project_id")
+    .maybeSingle();
+
+  if (error || !data) return { error: GENERIC_ERROR };
+  revalidatePath(`/projetos/${data.project_id}`);
   return { success: true };
 }

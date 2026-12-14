@@ -106,19 +106,21 @@ Consulta: `obter_contexto`, `listar_lancamentos`, `historico_de_acoes`,
 `analisar_receitas`, `analisar_despesas`, `analisar_financiamentos`,
 `analisar_regra_50_20_30`, `consultar_investimentos`, `consultar_dividas`,
 `consultar_patrimonio`, `consultar_metas`, `consultar_projetos`,
-`listar_vencimentos`, `ver_cadastros`, `ver_dados_de_pagamento`; conforme a
-permissão: `gerar_relatorio`,
+`listar_vencimentos`, `ver_cadastros`, `ver_dados_de_pagamento`,
+`consultar_faturas`, `evolucao_mensal`; conforme a
+permissão: `gerar_relatorio`, `exportar_relatorio`,
 `simular_meta`, `simular_quitacao`, `simular_aporte`.
 
 Escrita: `lancar_despesa`, `lancar_receita`, `editar_lancamento`,
 `excluir_lancamento`, `marcar_como_pago`, `reabrir_lancamento`,
 `alterar_situacao`, `pagar_fatura_cartao`, `reabrir_fatura_cartao`,
 `registrar_aporte`, `pagar_divida`, `duplicar_lancamento`,
-`editar_serie_de_despesa`, `desfazer`.
+`editar_serie_de_despesa`, `transferir_entre_contas`, `desfazer`.
 
 Cadastros: `salvar_conta`, `salvar_cartao`, `salvar_categoria`,
 `salvar_divida`, `salvar_investimento`, `registrar_rendimento`,
-`configurar_reserva`, `cadastrar_bem`, `avaliar_bem`, `vender_bem`,
+`configurar_reserva`, `cadastrar_bem`, `editar_bem`, `avaliar_bem`,
+`vender_bem`,
 `registrar_foto_do_patrimonio`, `salvar_meta`, `cadastrar_projeto`,
 `alterar_projeto`, `lancar_no_projeto`, `arquivar_ou_excluir`,
 `gerenciar_membros`, `alterar_perfil`, `gerenciar_alertas`.
@@ -165,8 +167,12 @@ Keys**).
 ## 7. Fora do conector
 
 Excluir a conta, trocar senha ou e-mail, conectar uma IA ou mudar o acesso
-dela, escolher o tema e a preferência de histórico da Nylo. Pagamentos reais no
-banco e transferências não existem no sistema.
+dela, trocar o espaço da conexão, aceitar convite, escolher o tema e a
+preferência de histórico da Nylo. Pagamentos reais no banco não existem no
+sistema. Transferências entre contas não têm tela: só a IA as registra.
+
+`src/server/ai/coverage.test.ts` falha quando uma função nova do site fica sem
+comando e sem motivo registrado. Ele confere funções, não cada campo.
 
 ChatGPT: conectores que gravam dados só existem hoje nos planos Business,
 Enterprise e Edu; para os demais seria preciso publicar no diretório da

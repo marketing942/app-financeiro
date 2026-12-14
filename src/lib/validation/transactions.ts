@@ -93,6 +93,7 @@ export const createExpenseSchema = z
     paid: z.boolean().default(false),
     paidDate: dateSchema.optional().or(z.literal("")),
     paymentInstruction: paymentInstructionSchema.optional(),
+    note: z.string().trim().max(500).optional(),
     ...seriesFields,
   })
   .refine(
@@ -106,6 +107,10 @@ export const createExpenseSchema = z
   .refine((data) => !data.cardId || !data.paid, {
     message: "Compra no cartão é paga junto com a fatura.",
     path: ["paid"],
+  })
+  .refine((data) => noCardNumber(data.note), {
+    message: "Não armazene número completo de cartão.",
+    path: ["note"],
   });
 
 export const createIncomeSchema = z
@@ -163,7 +168,48 @@ export const updateExpenseSchema = z.object({
   accountId: z.string().uuid().optional().or(z.literal("")),
   plannedAmount: nonNegativeMoneySchema,
   dueDate: dateSchema,
+  // Sem informar, a observação e os dados de pagamento ficam como estão.
+  note: z
+    .string()
+    .trim()
+    .max(500)
+    .optional()
+    .refine(noCardNumber, "Não armazene número completo de cartão."),
+  paymentInstruction: paymentInstructionSchema.optional(),
 });
+
+// Lançamentos sem tela própria de edição: financiamento, pagamento de
+// dívida, custo e receita de projeto e transferência.
+export const updateEntrySchema = z.object({
+  transactionId: z.string().uuid(),
+  description: z
+    .string()
+    .trim()
+    .min(1, "Informe a descrição.")
+    .max(200, "Descrição muito longa."),
+  plannedAmount: nonNegativeMoneySchema,
+  dueDate: dateSchema.optional().or(z.literal("")),
+  accountId: z.string().uuid().optional().or(z.literal("")),
+  categoryId: z.string().uuid().optional().or(z.literal("")),
+  costCategoryId: z.string().uuid().optional().or(z.literal("")),
+  // Só transferência: conta de destino.
+  counterAccountId: z.string().uuid().optional(),
+  note: z.string().trim().max(500).optional(),
+});
+
+export const transferSchema = z
+  .object({
+    fromAccountId: z.string().uuid("Escolha a conta de origem."),
+    toAccountId: z.string().uuid("Escolha a conta de destino."),
+    amount: nonNegativeMoneySchema,
+    date: dateSchema,
+    description: z.string().trim().max(140).optional(),
+    realizedNow: z.boolean().default(true),
+  })
+  .refine((data) => data.fromAccountId !== data.toAccountId, {
+    message: "Escolha duas contas diferentes.",
+    path: ["toAccountId"],
+  });
 
 export const updateIncomeSchema = z
   .object({

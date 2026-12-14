@@ -140,7 +140,9 @@ export async function updateInvestment(input: unknown): Promise<ActionResult> {
       investment_group: d.group,
       name: d.name,
       subgroup: d.subgroup || null,
-      description: d.description || null,
+      ...(d.description === undefined
+        ? {}
+        : { description: d.description || null }),
       target_amount: d.targetAmount || null,
       account_id: d.accountId || null,
       updated_by: ctx.user.id,
@@ -368,6 +370,8 @@ const contributionUpdateSchema = z.object({
   amount: nonNegativeMoneySchema,
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida."),
   accountId: z.string().uuid().optional().or(z.literal("")),
+  description: z.string().trim().min(1).max(200).optional(),
+  note: z.string().trim().max(500).optional(),
 });
 
 // Edita um aporte previsto (valor planejado, data, conta). O realizado, se
@@ -390,6 +394,8 @@ export async function updateContribution(
       due_date: d.date,
       competence_month: `${d.date.slice(0, 7)}-01`,
       account_id: d.accountId || null,
+      ...(d.description ? { description: d.description } : {}),
+      ...(d.note === undefined ? {} : { note: d.note || null }),
       updated_by: ctx.user.id,
     })
     .eq("id", d.transactionId)

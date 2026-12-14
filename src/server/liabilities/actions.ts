@@ -279,11 +279,14 @@ export async function registerLiabilityPayment(
   }
   const { data: liability } = await ctx.supabase
     .from("liabilities")
-    .select("name, purpose_classification")
+    .select("name, purpose_classification, status")
     .eq("id", d.liabilityId)
     .eq("workspace_id", ctx.workspace.id)
     .maybeSingle();
   if (!liability) return { error: GENERIC_ERROR };
+  if (["settled", "canceled"].includes(liability.status)) {
+    return { error: "Esta dívida já está quitada ou cancelada." };
+  }
 
   const { error } = await ctx.supabase.from("transactions").insert({
     workspace_id: ctx.workspace.id,

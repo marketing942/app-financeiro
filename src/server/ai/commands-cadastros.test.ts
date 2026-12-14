@@ -41,7 +41,10 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
       name: "Carro",
       purpose_classification: "personal_consumption",
       original_amount: 1000,
+      current_balance: 800,
+      paid_amount: 200,
       installment_amount: 100,
+      status: "active",
     },
   ],
   assets: [{ id: ID, name: "Lote" }],
@@ -86,7 +89,7 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
 
 type Write = { table: string; op: string; values: unknown };
 
-function fakeSupabase(writes: Write[]): SupabaseClient {
+function fakeSupabase(writes: Write[], tables: typeof ROWS): SupabaseClient {
   const from = (table: string) => {
     let single = false;
     const builder: Record<string, unknown> = new Proxy(
@@ -94,7 +97,7 @@ function fakeSupabase(writes: Write[]): SupabaseClient {
       {
         get(_target, key: string) {
           if (key === "then") {
-            const rows = ROWS[table] ?? [{ id: ID }];
+            const rows = tables[table] ?? [{ id: ID }];
             return (resolve: (value: unknown) => void) =>
               resolve({
                 data: single ? rows[0] : rows,
@@ -128,9 +131,13 @@ function fakeSupabase(writes: Write[]): SupabaseClient {
   } as unknown as SupabaseClient;
 }
 
-async function run(name: string, args: Record<string, unknown>) {
-  const writes: Write[] = [];
-  const supabase = fakeSupabase(writes);
+async function run(
+  name: string,
+  args: Record<string, unknown>,
+  writes: Write[] = [],
+  tables: typeof ROWS = ROWS
+) {
+  const supabase = fakeSupabase(writes, tables);
   const workspace = {
     id: ID,
     name: "Casa",
@@ -327,5 +334,152 @@ describe("comandos de cadastro da IA", () => {
       const { writes } = await run("ver_cadastros", { tipo });
       expect(writes).toEqual([]);
     }
+  });
+});
+
+// Recusa com explicação, e sem gravar nada antes.
+async function refusal(
+  name: string,
+  args: Record<string, unknown>,
+  tables: Partial<typeof ROWS> = {}
+) {
+  const writes: Write[] = [];
+  const error = await run(name, args, writes, {
+    ...ROWS,
+    ...(tables as typeof ROWS),
+  }).then(
+    () => "aceitou",
+    (e: Error) => e.message
+  );
+  return { error, writes: writes.filter((w) => w.table !== "audit_logs") };
+}
+
+const entry = (values: Record<string, unknown>) => ({
+  transactions: [
+    {
+      id: ID,
+      nature: "consumer_expense",
+      description: "Luz",
+      status: "planned",
+      planned_amount: 100,
+      due_date: "2027-03-10",
+      category_id: ID,
+      ...values,
+    },
+  ],
+});
+
+describe("o que a IA recusa sem gravar nada", () => {
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ["salvar_divida", { divida: "Carro", parcelas: 12 }, /não muda/],
+    [
+      "salvar_investimento",
+      { investimento: "Tesouro", valor_inicial: "5" },
+      /valor inicial não muda/,
+    ],
+    [
+      "lancar_no_projeto",
+      {
+        projeto: "Obra",
+        tipo: "receita",
+        descricao: "Sinal",
+        valor: "10",
+        categoria_de_custo: "Material",
+      },
+      /só vale para custo/,
+    ],
+    [
+      "alterar_projeto",
+      { projeto: "Obra", situacao: "pausado", remover_etapa: true },
+      /Informe a etapa/,
+    ],
+    [
+      "salvar_meta",
+      { meta: "Viagem", tipo: "reserva", valor_atual: "10" },
+      /personalizada/,
+    ],
+    [
+      "salvar_meta",
+      { meta: "Viagem", tipo_de_vinculo: "divida", vinculo: "Carro" },
+      /não aceita esse vínculo/,
+    ],
+    ["gerenciar_membros", { acao: "remover", membro: "Bi" }, /Não existe/],
+    [
+      "gerenciar_membros",
+      { acao: "cancelar_convite", email: "a@x.com" },
+      /Não existe/,
+    ],
+  ])("%s %j", async (name, args, message) => {
+    const { error, writes } = await refusal(name, args);
+    expect(error).toMatch(message);
+    expect(writes).toEqual([]);
+  });
+
+  it("não refaz como despesa uma série de receita", async () => {
+    const { error, writes } = await refusal(
+      "editar_serie_de_despesa",
+      { id: ID, valor: "10" },
+      {
+        ...entry({ nature: "income", series_id: ID }),
+        transaction_series: [{ id: ID, nature: "income" }],
+      }
+    );
+    expect(error).toMatch(/Só uma despesa/);
+    expect(writes).toEqual([]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["reabrir_lancamento", { id: ID }],
+    ["alterar_situacao", { id: ID, acao: "reativar" }],
+  ])("não mexe em parcela encerrada na quitação (%s)", async (name, args) => {
+    const { error, writes } = await refusal(
+      name,
+      args,
+      entry({
+        nature: "debt_payment",
+        status: "canceled",
+        closed_by_payoff: true,
+      })
+    );
+    expect(error).toMatch(/quitação/);
+    expect(writes).toEqual([]);
+  });
+
+  it("não lança pagamento em dívida quitada", async () => {
+    const { error, writes } = await refusal(
+      "pagar_divida",
+      { divida: "Carro", valor: "10", tipo: "amortizacao" },
+      { liabilities: [{ ...ROWS.liabilities![0]!, status: "settled" }] }
+    );
+    expect(error).toMatch(/já está quitada/);
+    expect(writes).toEqual([]);
+  });
+
+  it("muda só o dado de pagamento informado", async () => {
+    const writes: Write[] = [];
+    await run(
+      "editar_lancamento",
+      { id: ID, dados_de_pagamento: { chave_pix: "nova@x.com" } },
+      writes,
+      {
+        ...ROWS,
+        ...entry({ payment_instruction_id: ID }),
+        payment_instructions: [
+          {
+            method: "pix",
+            payee: "Maria",
+            pix_key: "velha",
+            bank_name: "Inter",
+          },
+        ],
+      }
+    );
+    const saved = writes.find((w) => w.table === "payment_instructions");
+    expect(saved?.values).toMatchObject({
+      method: "pix",
+      payee: "Maria",
+      pix_key: "nova@x.com",
+      bank_name: "Inter",
+    });
   });
 });

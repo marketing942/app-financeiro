@@ -27,7 +27,7 @@ const ctx: ToolContext = {
 describe("ferramentas da Nylo", () => {
   it("assistente sem flag não usa ferramenta restrita; dono sempre pode", () => {
     const restricted = NYLO_TOOLS.filter((t) => t.requires);
-    expect(restricted.length).toBeGreaterThanOrEqual(4);
+    expect(restricted.length).toBeGreaterThanOrEqual(3);
     for (const tool of restricted) {
       expect(isToolAllowed(tool, "assistant", {})).toBe(false);
       expect(isToolAllowed(tool, "assistant", { [tool.requires!]: true })).toBe(
@@ -84,7 +84,7 @@ describe("ferramentas da Nylo", () => {
     const names = NYLO_TOOLS.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length);
     // Consultas e simulações; o que grava são os comandos (server/ai).
-    expect(names).toHaveLength(18);
+    expect(names).toHaveLength(19);
     for (const tool of NYLO_TOOLS) {
       expect(tool.schema).toBeDefined();
       expect(tool.description.length).toBeGreaterThan(10);

@@ -12,6 +12,7 @@ import {
   GOAL_TYPE_LABELS,
   type GoalProgress,
   type GoalType,
+  GOAL_LINK_BY_TYPE,
 } from "@/lib/finance/goals";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,19 +47,6 @@ type FormInput = z.infer<typeof formSchema>;
 type Option = { id: string; name: string };
 
 // Tipos ligados a uma entidade específica e de onde vem a opção.
-const RELATED_BY_TYPE: Partial<
-  Record<GoalType, "category" | "investment" | "liability" | "project">
-> = {
-  income: "category",
-  expense_limit: "category",
-  contribution: "investment",
-  reserve: "investment",
-  investment: "investment",
-  acquisition: "investment",
-  debt_payoff: "liability",
-  project: "project",
-};
-
 function toInputMoney(value: string | null | undefined): string {
   return value ? value.replace(".", ",") : "";
 }
@@ -106,7 +94,7 @@ export function GoalDialog({
     },
   });
 
-  const relatedKind = RELATED_BY_TYPE[type];
+  const relatedKind = GOAL_LINK_BY_TYPE[type];
   const relatedOptions =
     relatedKind === "category"
       ? categories.filter(

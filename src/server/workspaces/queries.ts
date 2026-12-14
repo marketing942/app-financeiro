@@ -114,7 +114,7 @@ export async function getWorkspaceMembers(
   const { data, error } = await supabase
     .from("workspace_members")
     .select(
-      "id, user_id, role, status, permissions, last_access_at, created_at, profile:profiles(full_name)"
+      "id, user_id, role, status, permissions, last_access_at, created_at, profile:profiles!workspace_members_user_id_fkey(full_name)"
     )
     .eq("workspace_id", workspaceId)
     .order("created_at", { ascending: true });

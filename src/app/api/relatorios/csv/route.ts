@@ -3,8 +3,7 @@ import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
 import { getActiveWorkspace } from "@/server/workspaces/queries";
-import { getCategorySpend, getMonthlySeries } from "@/server/reports/queries";
-import { buildCsv } from "@/lib/reports/csv";
+import { buildReport } from "@/server/reports/export";
 import { resolvePermission } from "@/lib/permissions";
 
 export const runtime = "nodejs";
@@ -50,43 +49,12 @@ export async function GET(request: Request) {
     );
   }
 
-  const from = `${parsed.data.de}-01`;
-  const to = `${parsed.data.ate}-01`;
-
-  let csv: string;
-  let filename: string;
-
-  if (parsed.data.tipo === "categorias") {
-    const rows = await getCategorySpend(active.id, from, to);
-    csv = buildCsv(
-      ["Categoria", "Previsto", "Realizado"],
-      rows.map((r) => [r.categoryName, r.plannedTotal, r.actualTotal])
-    );
-    filename = `despesas-por-categoria_${parsed.data.de}_${parsed.data.ate}.csv`;
-  } else {
-    const rows = await getMonthlySeries(active.id, from, to);
-    csv = buildCsv(
-      [
-        "Mês",
-        "Receita líquida",
-        "Despesas",
-        "Financiamentos",
-        "Aportes",
-        "Pagamentos de dívidas",
-        "Caixa livre",
-      ],
-      rows.map((r) => [
-        r.month,
-        r.netIncomeActual,
-        r.expensesActual,
-        r.financingActual,
-        r.contributionsActual,
-        r.debtPaymentsActual,
-        r.freeCash,
-      ])
-    );
-    filename = `resumo-mensal_${parsed.data.de}_${parsed.data.ate}.csv`;
-  }
+  const { csv, filename } = await buildReport(
+    active.id,
+    parsed.data.tipo,
+    parsed.data.de,
+    parsed.data.ate
+  );
 
   return new Response(csv, {
     headers: {

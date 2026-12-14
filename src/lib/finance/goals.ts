@@ -110,3 +110,17 @@ export function goalHorizon(monthsTotal: number): GoalHorizon {
   if (monthsTotal === 180) return "15y";
   return "custom";
 }
+
+// A que cadastro cada tipo de meta pode ser ligado.
+export const GOAL_LINK_BY_TYPE: Partial<
+  Record<GoalType, "category" | "investment" | "liability" | "project">
+> = {
+  income: "category",
+  expense_limit: "category",
+  contribution: "investment",
+  reserve: "investment",
+  investment: "investment",
+  acquisition: "investment",
+  debt_payoff: "liability",
+  project: "project",
+};

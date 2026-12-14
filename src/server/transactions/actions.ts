@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { cardDueDate } from "@/lib/finance/card";
 import { decimalToCents } from "@/lib/finance/money";
+import { resolvePermission } from "@/lib/permissions";
 import {
   createExpenseSchema,
   createIncomeSchema,
@@ -13,6 +14,8 @@ import {
   payCardInvoiceSchema,
   postponeSchema,
   transactionIdSchema,
+  transferSchema,
+  updateEntrySchema,
   updateExpenseSchema,
   updateIncomeSchema,
 } from "@/lib/validation/transactions";
@@ -64,6 +67,8 @@ const OPEN_STATUSES = ["planned", "pending", "overdue", "partially_realized"];
 // (senão o que já foi pago sumiria dos totais).
 const UNPAID_STATUSES = ["planned", "pending", "overdue"];
 const NOT_OPEN_ERROR = "Este lançamento não está em aberto. Atualize a página.";
+const CLOSED_BY_PAYOFF =
+  "Esta parcela foi encerrada pela quitação da dívida. Para voltar atrás, reabra o pagamento da quitação.";
 
 type SeriesConfig = {
   recurrence: string;
@@ -173,6 +178,80 @@ export async function createExpense(input: unknown): Promise<ActionResult> {
   return { success: true };
 }
 
+async function insertPaymentInstruction(
+  ctx: MemberContext,
+  pi: NonNullable<ExpenseData["paymentInstruction"]>
+): Promise<string | null> {
+  // O id nasce aqui: quem só pode gravar não consegue ler a linha de volta.
+  const id = crypto.randomUUID();
+  const { error } = await ctx.supabase.from("payment_instructions").insert({
+    id,
+    workspace_id: ctx.workspace.id,
+    method: pi.method ?? null,
+    payee: emptyToNull(pi.payee),
+    pix_key_type: pi.pixKeyType ?? null,
+    pix_key: emptyToNull(pi.pixKey),
+    bank_name: emptyToNull(pi.bankName),
+    bank_code: emptyToNull(pi.bankCode),
+    branch_number: emptyToNull(pi.branchNumber),
+    account_number: emptyToNull(pi.accountNumber),
+    digitable_line: emptyToNull(pi.digitableLine),
+    payment_link: emptyToNull(pi.paymentLink),
+    note: emptyToNull(pi.note),
+    created_by: ctx.user.id,
+  });
+  return error ? null : id;
+}
+
+const PAYMENT_COLUMNS = {
+  method: "method",
+  payee: "payee",
+  pixKeyType: "pix_key_type",
+  pixKey: "pix_key",
+  bankName: "bank_name",
+  bankCode: "bank_code",
+  branchNumber: "branch_number",
+  accountNumber: "account_number",
+  digitableLine: "digitable_line",
+  paymentLink: "payment_link",
+  note: "note",
+} as const;
+
+// Muda só o informado: o resto vem dos dados já salvos, que exigem permissão
+// para ler. Sem ela, recusa em vez de apagar o que a pessoa não vê.
+async function mergePaymentData(
+  ctx: MemberContext,
+  currentId: string | null | undefined,
+  informed: NonNullable<ExpenseData["paymentInstruction"]>
+): Promise<
+  { error: string } | { data: NonNullable<ExpenseData["paymentInstruction"]> }
+> {
+  if (!currentId) return { data: informed };
+  const columns: string = Object.values(PAYMENT_COLUMNS).join(", ");
+  const { data: saved } = await ctx.supabase
+    .from("payment_instructions")
+    .select(columns)
+    .eq("id", currentId)
+    .maybeSingle();
+  if (!saved) {
+    return {
+      error:
+        "Este lançamento já tem dados de pagamento e você não tem permissão para vê-los, então não dá para alterá-los.",
+    };
+  }
+  const row = saved as unknown as Record<string, string | null>;
+  return {
+    data: Object.fromEntries(
+      Object.entries(PAYMENT_COLUMNS).map(([key, column]) => [
+        key,
+        informed[key as keyof typeof PAYMENT_COLUMNS] ??
+          row[column] ??
+          undefined,
+      ])
+    ) as NonNullable<ExpenseData["paymentInstruction"]>,
+  };
+}
+
 // Cria a despesa (única, recorrente ou parcelada). `reuseInstructionId`
 // mantém a instrução de pagamento de uma série refeita.
 async function insertExpense(
@@ -205,27 +284,8 @@ async function insertExpense(
     pi &&
     Object.values(pi).some((value) => value && value !== "");
   if (hasInstruction) {
-    const { data: instruction, error } = await ctx.supabase
-      .from("payment_instructions")
-      .insert({
-        workspace_id: ctx.workspace.id,
-        method: pi.method ?? null,
-        payee: emptyToNull(pi.payee),
-        pix_key_type: pi.pixKeyType ?? null,
-        pix_key: emptyToNull(pi.pixKey),
-        bank_name: emptyToNull(pi.bankName),
-        bank_code: emptyToNull(pi.bankCode),
-        branch_number: emptyToNull(pi.branchNumber),
-        account_number: emptyToNull(pi.accountNumber),
-        digitable_line: emptyToNull(pi.digitableLine),
-        payment_link: emptyToNull(pi.paymentLink),
-        note: emptyToNull(pi.note),
-        created_by: ctx.user.id,
-      })
-      .select("id")
-      .single();
-    if (error || !instruction) return { error: GENERIC_ERROR };
-    paymentInstructionId = instruction.id;
+    paymentInstructionId = await insertPaymentInstruction(ctx, pi);
+    if (!paymentInstructionId) return { error: GENERIC_ERROR };
   }
 
   const common = {
@@ -236,6 +296,7 @@ async function insertExpense(
     account_id: emptyToNull(d.accountId),
     payment_instruction_id: paymentInstructionId,
     ...(d.cardId ? { payment_method_id: d.cardId } : {}),
+    ...(d.note ? { note: d.note } : {}),
     created_by: ctx.user.id,
   };
 
@@ -335,6 +396,7 @@ export type SeriesDraft = {
   recurrence: string;
   installmentCount: number | null;
   cardId: string;
+  note: string;
 };
 
 // Dados da série de uma ocorrência, para refazê-la. Só séries sem nenhum
@@ -378,6 +440,7 @@ export async function getExpenseSeriesDraft(
       recurrence: isInstallment ? "installment" : series.frequency,
       installmentCount: isInstallment ? series.installment_count : null,
       cardId,
+      note: series.note ?? "",
     },
   };
 }
@@ -403,13 +466,20 @@ async function loadSeries(ctx: MemberContext, seriesId: string) {
   const { data: series } = await ctx.supabase
     .from("transaction_series")
     .select(
-      "id, kind, frequency, description, category_id, account_id, planned_amount, total_amount, installment_count, first_due_date, payment_method_id, payment_instruction_id"
+      "id, nature, kind, frequency, description, category_id, account_id, planned_amount, total_amount, installment_count, first_due_date, payment_method_id, payment_instruction_id, note"
     )
     .eq("id", seriesId)
     .eq("workspace_id", ctx.workspace.id)
     .is("deleted_at", null)
     .maybeSingle();
   if (!series) return { error: GENERIC_ERROR };
+  // Refazer cria despesas: numa receita ou dívida, trocaria o tipo de tudo.
+  if (series.nature !== "consumer_expense") {
+    return {
+      error:
+        "Só uma despesa pode ser refeita inteira. Edite os lançamentos um a um.",
+    };
+  }
 
   const { data: rows } = await ctx.supabase
     .from("transactions")
@@ -481,10 +551,28 @@ export async function rebuildExpenseSeries(
   if (checkError) return { error: deleteSeriesError(checkError.message) };
 
   // Compra no cartão não leva instrução de pagamento (é paga na fatura).
+  // Dados novos substituem os da série; sem eles, os antigos continuam.
+  const informed = Object.values(parsed.data.paymentInstruction ?? {}).some(
+    (value) => value !== undefined
+  );
+  let paymentData = parsed.data.paymentInstruction;
+  if (informed && paymentData) {
+    const merged = await mergePaymentData(
+      ctx,
+      series.payment_instruction_id,
+      paymentData
+    );
+    if ("error" in merged) return merged;
+    paymentData = merged.data;
+  }
   const created = await insertExpense(
     ctx,
-    parsed.data,
-    parsed.data.cardId ? null : series.payment_instruction_id
+    {
+      ...parsed.data,
+      paymentInstruction: paymentData,
+      note: parsed.data.note ?? series.note ?? undefined,
+    },
+    parsed.data.cardId || informed ? null : series.payment_instruction_id
   );
   if ("error" in created) {
     revalidateAll();
@@ -639,9 +727,29 @@ export async function updateExpense(input: unknown): Promise<ActionResult> {
   if (!ctx) return { error: GENERIC_ERROR };
 
   const d = parsed.data;
+  const pi = d.paymentInstruction;
+  let paymentInstructionId: string | null = null;
+  if (pi && Object.values(pi).some((value) => value !== undefined)) {
+    const { data: tx } = await ctx.supabase
+      .from("transactions")
+      .select("payment_instruction_id")
+      .eq("id", d.transactionId)
+      .eq("workspace_id", ctx.workspace.id)
+      .in("status", OPEN_STATUSES)
+      .maybeSingle();
+    if (!tx) return { error: NOT_OPEN_ERROR };
+    const merged = await mergePaymentData(ctx, tx.payment_instruction_id, pi);
+    if ("error" in merged) return merged;
+    paymentInstructionId = await insertPaymentInstruction(ctx, merged.data);
+    if (!paymentInstructionId) return { error: GENERIC_ERROR };
+  }
   const { data, error } = await ctx.supabase
     .from("transactions")
     .update({
+      ...(d.note === undefined ? {} : { note: emptyToNull(d.note) }),
+      ...(paymentInstructionId
+        ? { payment_instruction_id: paymentInstructionId }
+        : {}),
       description: d.description,
       category_id: d.categoryId,
       // Subcategoria saiu da interface; limpar evita conflito com a nova
@@ -790,6 +898,12 @@ export async function markRealized(input: unknown): Promise<ActionResult> {
       .eq("transaction_id", d.transactionId)
       .eq("workspace_id", ctx.workspace.id);
     if (countError) return { error: GENERIC_ERROR };
+    if (count && d.grossActual) {
+      return {
+        error:
+          "Já houve recebimento parcial: informe só o valor que falta, sem bruto e descontos.",
+      };
+    }
 
     const update: Record<string, unknown> = {
       status: "realized",
@@ -1006,12 +1120,15 @@ async function reopenOne(
 ): Promise<{ error: string } | { success: true }> {
   const { data: tx, error: txError } = await ctx.supabase
     .from("transactions")
-    .select("id, status, due_date, actual_amount")
+    .select(
+      "id, status, due_date, realized_date, actual_amount, closed_by_payoff"
+    )
     .eq("id", id)
     .eq("workspace_id", ctx.workspace.id)
     .is("deleted_at", null)
     .maybeSingle();
   if (txError || !tx) return { error: GENERIC_ERROR };
+  if (tx.closed_by_payoff) return { error: CLOSED_BY_PAYOFF };
   if (tx.status !== "realized" && tx.status !== "partially_realized") {
     return { error: "Só é possível reabrir lançamentos já pagos." };
   }
@@ -1038,10 +1155,14 @@ async function reopenOne(
   }
 
   const today = todayISO();
+  // Lançado já pago (projeto) não tinha vencimento: fica com a data do
+  // pagamento desfeito, para não sumir das listas por período.
+  const dueDate: string | null = tx.due_date ?? tx.realized_date;
   const { data, error } = await ctx.supabase
     .from("transactions")
     .update({
-      status: tx.due_date && tx.due_date < today ? "overdue" : "planned",
+      ...(tx.due_date ? {} : { due_date: dueDate }),
+      status: dueDate && dueDate < today ? "overdue" : "planned",
       actual_amount: null,
       realized_date: null,
       gross_amount_actual: null,
@@ -1124,6 +1245,15 @@ export async function reactivateTransaction(
 ): Promise<ActionResult> {
   const parsed = transactionIdSchema.safeParse(input);
   if (!parsed.success) return { error: GENERIC_ERROR };
+  const ctx = await requireMemberContext();
+  if (!ctx) return { error: GENERIC_ERROR };
+  const { data: tx } = await ctx.supabase
+    .from("transactions")
+    .select("closed_by_payoff")
+    .eq("id", parsed.data.transactionId)
+    .eq("workspace_id", ctx.workspace.id)
+    .maybeSingle();
+  if (tx?.closed_by_payoff) return { error: CLOSED_BY_PAYOFF };
   return setStatus(
     parsed.data.transactionId,
     "planned",
@@ -1339,4 +1469,143 @@ export async function revealPaymentInstruction(
       paymentLink: (row.payment_link as string) ?? null,
     },
   };
+}
+
+// Transferência entre contas próprias: não é receita nem despesa e não muda
+// o patrimônio; só move o saldo de uma conta para outra.
+export async function createTransfer(input: unknown): Promise<ActionResult> {
+  const parsed = transferSchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+  const ctx = await requireMemberContext();
+  if (!ctx) return { error: GENERIC_ERROR };
+
+  const d = parsed.data;
+  if (Number(d.amount) <= 0) {
+    return { error: "Informe um valor maior que zero." };
+  }
+  const { data, error } = await ctx.supabase
+    .from("transactions")
+    .insert({
+      workspace_id: ctx.workspace.id,
+      nature: "transfer",
+      description: d.description || "Transferência entre contas",
+      account_id: d.fromAccountId,
+      counter_account_id: d.toAccountId,
+      planned_amount: d.amount,
+      actual_amount: d.realizedNow ? d.amount : null,
+      competence_month: monthOf(d.date),
+      due_date: d.date,
+      realized_date: d.realizedNow ? d.date : null,
+      status: d.realizedNow ? "realized" : "planned",
+      created_by: ctx.user.id,
+    })
+    .select("id")
+    .single();
+  if (error || !data) return { error: GENERIC_ERROR };
+
+  await ctx.supabase.from("audit_logs").insert({
+    workspace_id: ctx.workspace.id,
+    user_id: ctx.user.id,
+    action: "transaction.transfer_created",
+    entity_type: "transaction",
+    entity_id: data.id,
+    summary: `Transferência de ${d.amount} entre contas`,
+  });
+
+  revalidateAll();
+  return { success: true };
+}
+
+const ENTRY_PERMISSIONS = {
+  debt_payment: "edit_liabilities",
+  project_cost: "edit_projects",
+  project_income: "edit_projects",
+  consumer_financing: null,
+  transfer: null,
+} as const;
+
+// Edita um lançamento em aberto que não é despesa, receita nem aporte.
+export async function updateEntry(input: unknown): Promise<ActionResult> {
+  const parsed = updateEntrySchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+  const ctx = await requireMemberContext();
+  if (!ctx) return { error: GENERIC_ERROR };
+
+  const d = parsed.data;
+  const { data: current } = await ctx.supabase
+    .from("transactions")
+    .select("nature, account_id, counter_account_id")
+    .eq("id", d.transactionId)
+    .eq("workspace_id", ctx.workspace.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (!current || !(current.nature in ENTRY_PERMISSIONS)) {
+    return { error: "Este lançamento não pode ser editado por aqui." };
+  }
+  const nature = current.nature as keyof typeof ENTRY_PERMISSIONS;
+  const permission = ENTRY_PERMISSIONS[nature];
+  if (
+    permission &&
+    !resolvePermission(
+      ctx.workspace.role,
+      ctx.workspace.permissions,
+      permission
+    )
+  ) {
+    return { error: "Você não tem permissão para editar este lançamento." };
+  }
+  if (nature === "transfer") {
+    const from = d.accountId ?? current.account_id;
+    const to = d.counterAccountId ?? current.counter_account_id;
+    if (!from) return { error: "A transferência precisa da conta de origem." };
+    if (from === to) return { error: "Escolha duas contas diferentes." };
+  }
+
+  const { data, error } = await ctx.supabase
+    .from("transactions")
+    .update({
+      description: d.description,
+      planned_amount: d.plannedAmount,
+      ...(d.dueDate
+        ? { due_date: d.dueDate, competence_month: monthOf(d.dueDate) }
+        : {}),
+      ...(d.accountId === undefined
+        ? {}
+        : { account_id: emptyToNull(d.accountId) }),
+      ...(nature === "transfer" && d.counterAccountId
+        ? { counter_account_id: d.counterAccountId }
+        : {}),
+      ...(nature === "consumer_financing" && d.categoryId
+        ? { category_id: d.categoryId, subcategory_id: null }
+        : {}),
+      ...(nature === "project_cost" && d.costCategoryId !== undefined
+        ? { project_cost_category_id: emptyToNull(d.costCategoryId) }
+        : {}),
+      ...(d.note === undefined ? {} : { note: emptyToNull(d.note) }),
+      updated_by: ctx.user.id,
+    })
+    .eq("id", d.transactionId)
+    .eq("workspace_id", ctx.workspace.id)
+    .in("status", OPEN_STATUSES)
+    .select("id, status, planned_amount, actual_amount")
+    .maybeSingle();
+  if (error) return { error: GENERIC_ERROR };
+  if (!data) return { error: NOT_OPEN_ERROR };
+  await closeIfFullyPaid(ctx, data);
+
+  await ctx.supabase.from("audit_logs").insert({
+    workspace_id: ctx.workspace.id,
+    user_id: ctx.user.id,
+    action: "transaction.updated",
+    entity_type: "transaction",
+    entity_id: d.transactionId,
+    summary: `Lançamento "${d.description}" editado`,
+  });
+
+  revalidateAll();
+  return { success: true };
 }

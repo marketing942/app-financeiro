@@ -12,6 +12,7 @@ import { getCategories } from "@/server/categories/queries";
 import { getAccounts } from "@/server/accounts/queries";
 import { getCards } from "@/server/cards/queries";
 import { decimalToCents, formatBRL, formatCentsBRL } from "@/lib/finance/money";
+import { summarizeInvoices } from "@/lib/finance/invoices";
 import { getIcon } from "@/lib/icons";
 import {
   Card,
@@ -90,39 +91,7 @@ export default async function DespesasPage({
     .map((a) => ({ id: a.id, name: a.name }));
 
   // Faturas do mês: despesas de cartão agrupadas por cartão (sem filtro de busca).
-  const invoices = new Map<
-    string,
-    {
-      name: string;
-      color: string | null;
-      openRows: TransactionRow[];
-      paidCount: number;
-      total: number;
-    }
-  >();
-  for (const row of allExpenses) {
-    if (!row.cardId) continue;
-    if (row.status === "no_demand" || row.status === "canceled") continue;
-    const entry = invoices.get(row.cardId) ?? {
-      name: row.cardName ?? "Cartão",
-      color: row.cardColor,
-      openRows: [],
-      paidCount: 0,
-      total: 0,
-    };
-    entry.total += 1;
-    if (row.status === "realized" || row.status === "partially_realized") {
-      entry.paidCount += 1;
-    }
-    if (
-      ["planned", "pending", "overdue", "partially_realized"].includes(
-        row.status
-      )
-    ) {
-      entry.openRows.push(row);
-    }
-    invoices.set(row.cardId, entry);
-  }
+  const invoices = summarizeInvoices(allExpenses);
 
   const totals = cashflow["consumer_expense"] ?? { planned: "0", actual: "0" };
 
@@ -176,19 +145,13 @@ export default async function DespesasPage({
         ))}
       </dl>
 
-      {invoices.size > 0 && (
+      {invoices.length > 0 && (
         <section
           aria-label="Faturas do mês"
           className="bg-card divide-y rounded-lg border"
         >
-          {[...invoices.entries()].map(([cardId, inv]) => {
-            const remaining = inv.openRows.reduce(
-              (acc, r) =>
-                acc +
-                decimalToCents(r.plannedAmount ?? "0") -
-                decimalToCents(r.actualAmount ?? "0"),
-              0n
-            );
+          {invoices.map((inv) => {
+            const { cardId, remainingCents: remaining } = inv;
             return (
               <div
                 key={cardId}
