@@ -99,7 +99,7 @@ export default async function ReceitasPage({
                 {card.label}
               </span>
               <span
-                className={`text-sm font-semibold tabular-nums ${card.highlight ? "text-primary" : ""}`}
+                className={`text-sm font-semibold tabular-nums ${card.highlight ? "text-success" : ""}`}
               >
                 {card.value}
               </span>

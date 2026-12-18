@@ -145,7 +145,7 @@ export default async function ProjetoDetailPage({
                 className={`text-xl tabular-nums ${
                   Number(fin.netResult) < 0
                     ? "text-destructive"
-                    : "text-primary"
+                    : "text-success"
                 }`}
               >
                 {formatBRL(fin.netResult)}
@@ -261,7 +261,7 @@ export default async function ProjetoDetailPage({
                       </td>
                       <td
                         className={`py-2 text-right whitespace-nowrap tabular-nums ${
-                          tx.nature === "project_income" ? "text-primary" : ""
+                          tx.nature === "project_income" ? "text-success" : ""
                         }`}
                       >
                         {formatBRL(tx.actualAmount ?? tx.plannedAmount)}

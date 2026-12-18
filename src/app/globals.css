@@ -4,33 +4,32 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Identidade visual Domínio Financeiro:
- * verde = crescimento (primary), azul profundo = confiança (info/dark bg),
- * dourado moderado = patrimônio (gold), vermelho = problema (destructive),
- * amarelo = atenção (warning), neutros como base.
+ * Identidade visual Grupo Mota: azul-marinho da marca (#081b40) e branco.
+ * As cores de dados continuam com sentido próprio: verde = crescimento (success),
+ * vermelho = problema (destructive), amarelo = atenção (warning), dourado = patrimônio.
  */
 :root {
   --radius: 0.625rem;
 
-  --background: oklch(0.985 0.002 250);
-  --foreground: oklch(0.22 0.03 255);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.22 0.03 255);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.22 0.03 255);
-  --primary: oklch(0.52 0.12 155);
-  --primary-foreground: oklch(0.99 0.002 155);
-  --secondary: oklch(0.96 0.006 250);
-  --secondary-foreground: oklch(0.28 0.03 255);
-  --muted: oklch(0.96 0.006 250);
-  --muted-foreground: oklch(0.5 0.02 255);
-  --accent: oklch(0.95 0.025 155);
-  --accent-foreground: oklch(0.4 0.11 155);
+  --background: #f4f7fc;
+  --foreground: #081b40;
+  --card: #ffffff;
+  --card-foreground: #081b40;
+  --popover: #ffffff;
+  --popover-foreground: #081b40;
+  --primary: #081b40;
+  --primary-foreground: #ffffff;
+  --secondary: #e9eef9;
+  --secondary-foreground: #081b40;
+  --muted: #e9eef9;
+  --muted-foreground: #56658a;
+  --accent: #e1e9fa;
+  --accent-foreground: #081b40;
   --destructive: oklch(0.55 0.2 25);
   --destructive-foreground: oklch(0.99 0.002 25);
-  --border: oklch(0.91 0.006 250);
-  --input: oklch(0.91 0.006 250);
-  --ring: oklch(0.52 0.12 155);
+  --border: #dbe2f0;
+  --input: #dbe2f0;
+  --ring: #1c4a9c;
 
   --success: oklch(0.55 0.13 155);
   --warning: oklch(0.78 0.14 85);
@@ -49,36 +48,36 @@
   --flow-debt: oklch(0.6 0.14 40);
   --flow-invest: oklch(0.56 0.13 155);
 
-  --sidebar: oklch(0.975 0.004 250);
-  --sidebar-foreground: oklch(0.22 0.03 255);
-  --sidebar-primary: oklch(0.52 0.12 155);
-  --sidebar-primary-foreground: oklch(0.99 0.002 155);
-  --sidebar-accent: oklch(0.94 0.02 155);
-  --sidebar-accent-foreground: oklch(0.4 0.11 155);
-  --sidebar-border: oklch(0.91 0.006 250);
-  --sidebar-ring: oklch(0.52 0.12 155);
+  --sidebar: #ffffff;
+  --sidebar-foreground: #081b40;
+  --sidebar-primary: #081b40;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e1e9fa;
+  --sidebar-accent-foreground: #081b40;
+  --sidebar-border: #dbe2f0;
+  --sidebar-ring: #1c4a9c;
 }
 
 .dark {
-  --background: oklch(0.21 0.03 260);
-  --foreground: oklch(0.95 0.008 250);
-  --card: oklch(0.25 0.03 260);
-  --card-foreground: oklch(0.95 0.008 250);
-  --popover: oklch(0.25 0.03 260);
-  --popover-foreground: oklch(0.95 0.008 250);
-  --primary: oklch(0.72 0.14 155);
-  --primary-foreground: oklch(0.2 0.04 260);
-  --secondary: oklch(0.29 0.03 260);
-  --secondary-foreground: oklch(0.95 0.008 250);
-  --muted: oklch(0.29 0.03 260);
-  --muted-foreground: oklch(0.7 0.015 255);
-  --accent: oklch(0.31 0.05 155);
-  --accent-foreground: oklch(0.85 0.1 155);
+  --background: #081b40;
+  --foreground: #f3f6fd;
+  --card: #0d2450;
+  --card-foreground: #f3f6fd;
+  --popover: #0d2450;
+  --popover-foreground: #f3f6fd;
+  --primary: #e4ecff;
+  --primary-foreground: #081b40;
+  --secondary: #132d61;
+  --secondary-foreground: #f3f6fd;
+  --muted: #132d61;
+  --muted-foreground: #a3b1d1;
+  --accent: #17336b;
+  --accent-foreground: #ffffff;
   --destructive: oklch(0.65 0.19 25);
   --destructive-foreground: oklch(0.99 0.002 25);
-  --border: oklch(0.33 0.03 260);
-  --input: oklch(0.33 0.03 260);
-  --ring: oklch(0.72 0.14 155);
+  --border: #1f3a72;
+  --input: #2a4682;
+  --ring: #9dbbff;
 
   --success: oklch(0.72 0.14 155);
   --warning: oklch(0.8 0.14 85);
@@ -96,14 +95,14 @@
   --flow-debt: oklch(0.68 0.14 40);
   --flow-invest: oklch(0.72 0.14 155);
 
-  --sidebar: oklch(0.19 0.03 260);
-  --sidebar-foreground: oklch(0.95 0.008 250);
-  --sidebar-primary: oklch(0.72 0.14 155);
-  --sidebar-primary-foreground: oklch(0.2 0.04 260);
-  --sidebar-accent: oklch(0.29 0.05 155);
-  --sidebar-accent-foreground: oklch(0.85 0.1 155);
-  --sidebar-border: oklch(0.3 0.03 260);
-  --sidebar-ring: oklch(0.72 0.14 155);
+  --sidebar: #061534;
+  --sidebar-foreground: #f3f6fd;
+  --sidebar-primary: #e4ecff;
+  --sidebar-primary-foreground: #081b40;
+  --sidebar-accent: #132d61;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #17305f;
+  --sidebar-ring: #9dbbff;
 }
 
 @theme inline {
@@ -149,6 +148,7 @@
   --color-sidebar-ring: var(--sidebar-ring);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-poppins);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -161,6 +161,18 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+  /* Poppins, a fonte da logo do Grupo Mota, nos títulos. */
+  h1,
+  h2,
+  h3,
+  [data-slot="card-title"] {
+    font-family: var(--font-heading), var(--font-geist-sans), sans-serif;
+  }
+  /* A cor principal é quase a do texto: o sublinhado mostra o que é link. */
+  a.text-primary {
+    text-decoration: underline;
+    text-underline-offset: 4px;
   }
 }
 

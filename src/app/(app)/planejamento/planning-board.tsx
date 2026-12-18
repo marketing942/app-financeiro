@@ -343,7 +343,7 @@ function GoalRow({
             {minimize ? "Limite" : "Alvo"}: {formatBRL(goal.targetValue)}
           </span>
           <span>Esperado hoje: {formatBRL(goal.expectedValue)}</span>
-          <span className={diff < 0 ? "text-destructive" : "text-primary"}>
+          <span className={diff < 0 ? "text-destructive" : "text-success"}>
             Ritmo: {diff >= 0 ? "+" : "−"}
             {formatBRL(Math.abs(diff).toFixed(2))}
           </span>

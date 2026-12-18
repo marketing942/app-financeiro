@@ -76,7 +76,7 @@ export default async function DividasPage() {
         <Card>
           <CardContent className="flex flex-col gap-1">
             <span className="text-muted-foreground text-xs">Total já pago</span>
-            <span className="text-primary text-sm font-semibold tabular-nums">
+            <span className="text-success text-sm font-semibold tabular-nums">
               {formatCentsBRL(totalPaid)}
             </span>
           </CardContent>

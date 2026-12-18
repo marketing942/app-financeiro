@@ -335,19 +335,9 @@ inventar recomendações.
   formulários em tela cheia. Desktop: menu lateral, seletor de período,
   busca, seletor de espaço, notificações, perfil. Tablet: menu recolhível.
   Nylo acessível por botão persistente.
-- Identidade (e-book Domínio Financeiro): verde = crescimento; azul profundo
-  = confiança; dourado moderado = patrimônio; vermelho = problema; amarelo =
-  atenção; neutros como base. Tema claro (fundo claro, cards brancos) e
-  escuro (azul-marinho/grafite, cards elevados, contraste acessível), com
-  persistência. Ícones Lucide (DollarSign, Wallet, PiggyBank, TrendingUp/Down,
-  BarChart3, PieChart, House, Car, HeartPulse, Gift, Users, Landmark, Target,
-  Calendar, AlertTriangle, CircleCheck, HandCoins, Building, BadgeDollarSign,
-  Bot, MessageCircle…).
-- Rotas públicas: `/login`, `/cadastro`, `/recuperar-senha`,
-  `/redefinir-senha`, `/convite/[token]`. Autenticadas: `/` (Dashboard),
-  `/receitas`, `/despesas`, `/investimentos`, `/financiamentos`, `/dividas`,
-  `/patrimonio`, `/projetos`, `/projetos/[id]`, `/planejamento`, `/nylo`,
-  `/nylo/historico`, `/relatorios`, `/membros`, `/configuracoes`.
+- Identidade Grupo Mota: azul-marinho (#081b40) e branco; logo completa só nas telas de
+  entrada, símbolo no restante. Cores de dados: verde = crescimento, vermelho = problema,
+  amarelo = atenção, dourado = patrimônio.
 
 ## 16. Configurações
 

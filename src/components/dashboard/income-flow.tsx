@@ -47,7 +47,7 @@ export function IncomeFlow({ summary }: { summary: DashboardSummary }) {
       label: "Receitas",
       actual: summary.netIncomeActual,
       planned: summary.netIncomePlanned,
-      color: "bg-primary",
+      color: "bg-success",
     },
     {
       label: "Saídas",

@@ -164,7 +164,7 @@ export function AssetCard({
           </span>
           <span>Compra: {formatBRL(asset.purchaseValue)}</span>
           {diffPct !== null && diff !== 0n && (
-            <span className={diff > 0n ? "text-primary" : "text-destructive"}>
+            <span className={diff > 0n ? "text-success" : "text-destructive"}>
               {diff > 0n ? "+" : "−"}
               {formatCentsBRL(diff < 0n ? -diff : diff)} (
               {diffPct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%)

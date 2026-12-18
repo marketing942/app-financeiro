@@ -373,3 +373,9 @@ Pendências reais:
 - Nenhum comando foi executado contra um Supabase real com login: os testes do
   banco conferem as regras e o desfazer, e os unitários usam um Supabase falso.
 - As operações novas sem tela só podem ser feitas pela IA.
+
+## Identidade Grupo Mota (2026-12-18)
+
+- Azul-marinho e branco nos temas claro e escuro; logo completa só nas telas de entrada,
+  símbolo no restante. Verde segue indicando dinheiro positivo e itens concluídos.
+- Fora do código: conferir a identidade dos e-mails de autenticação no Supabase.

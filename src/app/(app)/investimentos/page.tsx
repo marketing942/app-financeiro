@@ -107,7 +107,7 @@ export default async function InvestimentosPage({
           </h1>
           <p className="text-muted-foreground text-sm">
             Grupo → objetivo → aportes. Total investido:{" "}
-            <span className="text-primary font-medium tabular-nums">
+            <span className="text-success font-medium tabular-nums">
               {formatBRL((Number(totalBalance) / 100).toFixed(2))}
             </span>
           </p>
@@ -335,7 +335,7 @@ export default async function InvestimentosPage({
                     </div>
                     <span
                       className={`text-sm font-semibold tabular-nums ${
-                        value < 0 ? "text-destructive" : "text-primary"
+                        value < 0 ? "text-destructive" : "text-success"
                       }`}
                     >
                       {value >= 0 ? "+" : "−"}

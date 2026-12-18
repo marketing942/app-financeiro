@@ -193,7 +193,7 @@ export function StageList({
                 }
               >
                 {stage.status === "done" ? (
-                  <CheckCircle2 className="text-primary size-5" />
+                  <CheckCircle2 className="text-success size-5" />
                 ) : (
                   <Circle
                     className={
@@ -205,7 +205,7 @@ export function StageList({
                 )}
               </button>
             ) : stage.status === "done" ? (
-              <CheckCircle2 className="text-primary size-5" aria-hidden />
+              <CheckCircle2 className="text-success size-5" aria-hidden />
             ) : (
               <Circle className="text-muted-foreground size-5" aria-hidden />
             )}

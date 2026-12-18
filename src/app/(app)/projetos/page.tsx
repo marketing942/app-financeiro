@@ -114,7 +114,7 @@ export default async function ProjetosPage() {
                           className={
                             Number(fin.netResult) < 0
                               ? "text-destructive"
-                              : "text-primary"
+                              : "text-success"
                           }
                         >
                           Resultado: {formatBRL(fin.netResult)}

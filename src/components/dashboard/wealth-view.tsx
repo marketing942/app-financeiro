@@ -109,7 +109,7 @@ export async function WealthView({
           </span>
           <span
             className={`text-3xl font-semibold tracking-tight tabular-nums ${
-              yieldCents < 0n ? "text-destructive" : "text-primary"
+              yieldCents < 0n ? "text-destructive" : "text-success"
             }`}
           >
             {yieldCents > 0n ? "+" : ""}
@@ -187,7 +187,7 @@ export async function WealthView({
                         className={`font-medium tabular-nums ${
                           Number(fin.netResult) < 0
                             ? "text-destructive"
-                            : "text-primary"
+                            : "text-success"
                         }`}
                       >
                         {formatBRL(fin.netResult)}

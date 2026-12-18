@@ -93,7 +93,7 @@ export default async function PatrimonioPage() {
           <Card>
             <CardHeader className="pb-2">
               <CardDescription>Patrimônio líquido</CardDescription>
-              <CardTitle className="text-primary text-2xl tabular-nums">
+              <CardTitle className="text-success text-2xl tabular-nums">
                 {formatBRL(netWorth.netWorth)}
               </CardTitle>
             </CardHeader>
@@ -196,7 +196,7 @@ export default async function PatrimonioPage() {
                       <td className="text-destructive py-2 pr-4 text-right">
                         {formatBRL(snap.totalLiabilities)}
                       </td>
-                      <td className="text-primary py-2 pr-4 text-right font-medium">
+                      <td className="text-success py-2 pr-4 text-right font-medium">
                         {formatBRL(snap.netWorth)}
                       </td>
                       {canManage && (

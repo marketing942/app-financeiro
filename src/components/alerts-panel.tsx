@@ -30,7 +30,7 @@ const SEVERITY_CLASS = {
   info: "text-muted-foreground",
   attention: "text-amber-600 dark:text-amber-500",
   critical: "text-destructive",
-  success: "text-primary",
+  success: "text-success",
 } as const;
 
 export function AlertsPanel({ alerts }: { alerts: Alert[] }) {
